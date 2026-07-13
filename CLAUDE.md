@@ -31,6 +31,13 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
   numa string vinda de API/CSV brasileiro — passe pelo parser do projeto.
 - **Datas `dd/MM/aaaa`**. Nunca deixe o pandas inferir formato (`dayfirst` implícito é
   fonte de silent bug: 03/04 vira 4 de março). Sempre `format="%d/%m/%Y"` explícito.
+- **Mas não presuma o formato BR: verifique.** Nem toda fonte brasileira usa vírgula
+  decimal. O SGS devolve `"0.055131"` (ponto) e a CVM publica `2025-06-02` (ISO). Aplicar
+  a regra BR nesses casos corrompe tudo em silêncio. **Sonde a fonte real antes de codar**
+  e escolha o parser pelo formato observado, nunca pela nacionalidade da fonte.
+- **Schema de fonte pública muda.** A CVM trocou o cabeçalho inteiro na Resolução 175.
+  Detecte o schema **pelo conteúdo** (cabeçalho), nunca por uma data de corte hardcoded:
+  a fonte pode republicar histórico, e o corte quebraria sem aviso.
 - **Feriados**: o calendário BR (ANBIMA) não é o `BDay` do pandas. Feriado ≠ fim de semana
   e move-se por ano (Carnaval, Sexta-feira Santa e Corpus Christi seguem a Páscoa).
   **Nunca use `BDay`, `bdate_range` ou `freq="B"`** — eles só conhecem fim de semana e

@@ -20,6 +20,9 @@ BR_DATE_FORMAT = "%d/%m/%Y"
 #: Valores que as fontes BR usam para dizer "sem dado". Todos viram `None`.
 _NULL_TOKENS = frozenset({"", "-", "--", "n/a", "na", "nd", "null", "none", "..."})
 
+#: Dígitos de um CNPJ.
+CNPJ_DIGITS = 14
+
 
 def parse_br_date(value: str) -> date:
     """Converte uma data brasileira `dd/MM/aaaa` em `datetime.date`.
@@ -56,6 +59,47 @@ def format_br_date(value: date) -> str:
         String no formato `dd/MM/aaaa`.
     """
     return value.strftime(BR_DATE_FORMAT)
+
+
+def normalize_cnpj(value: str) -> str:
+    """Reduz um CNPJ a seus 14 dígitos, para comparação estável.
+
+    O usuário digita `00.017.024/0001-53`, a CVM publica `00.017.024/0001-53`, e um sistema
+    qualquer manda `00017024000153`. Comparar as três formas como string dá falso negativo.
+
+    Args:
+        value: CNPJ em qualquer formatação.
+
+    Returns:
+        Os 14 dígitos, sem pontuação.
+
+    Raises:
+        ValueError: Se não houver exatamente 14 dígitos.
+
+    Example:
+        >>> normalize_cnpj("00.017.024/0001-53")
+        '00017024000153'
+    """
+    digits = "".join(ch for ch in value if ch.isdigit())
+    if len(digits) != CNPJ_DIGITS:
+        raise ValueError(f"CNPJ inválido: {value!r} tem {len(digits)} dígitos, esperados 14.")
+    return digits
+
+
+def format_cnpj(value: str) -> str:
+    """Formata um CNPJ na máscara brasileira `00.000.000/0000-00`.
+
+    Args:
+        value: CNPJ em qualquer formatação.
+
+    Returns:
+        CNPJ com máscara.
+
+    Raises:
+        ValueError: Se não houver exatamente 14 dígitos.
+    """
+    d = normalize_cnpj(value)
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
 
 
 def parse_numeric(value: str | float | int | None) -> float | None:

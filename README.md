@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-114%20passing-brightgreen)](./tests)
-[![Cobertura](https://img.shields.io/badge/cobertura-91%25-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-137%20passing-brightgreen)](./tests)
+[![Cobertura](https://img.shields.io/badge/cobertura-92%25-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
-[![Fonte](https://img.shields.io/badge/fonte-BACEN%20SGS-005c9e)](https://api.bcb.gov.br/)
+[![Fontes](https://img.shields.io/badge/fontes-BACEN%20%C2%B7%20CVM-005c9e)](https://dados.cvm.gov.br/)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)](./LICENSE)
 
 > **Coleta resiliente de séries financeiras brasileiras.** Um comando, e a Selic, o CDI e o
@@ -39,7 +39,7 @@ o backtest só vai contar a verdade meses depois.
 
 ## O valor
 
-- **Zero trabalho manual.** `python main.py --series selic,cdi,usd ...` e acabou.
+- **Zero trabalho manual.** `python main.py bacen --series selic,cdi,usd ...` e acabou.
 - **Responde a pergunta do cliente.** Não entrega só a série: capitaliza Selic e CDI em
   base 252 e diz quanto rendeu no período — recusando-se a compor sobre fim de semana.
 - **Não morre.** Timeout explícito, retry com backoff exponencial e jitter, e isolamento
@@ -104,7 +104,7 @@ pip install -r requirements.txt
 
 ```bash
 # Selic, CDI e dólar no 1º semestre de 2025, em quatro formatos
-python main.py --series selic,cdi,usd \
+python main.py bacen --series selic,cdi,usd \
                --inicio 01/01/2025 --fim 30/06/2025 \
                --formato csv,json,parquet,xlsx
 ```
@@ -151,7 +151,7 @@ pipeline capitaliza a taxa diária sobre os dias úteis do período — em base 
 brasileira — e devolve o fator acumulado e o índice base 100:
 
 ```bash
-python main.py --series cdi --inicio 01/01/2025 --fim 30/06/2025 --formato xlsx --acumular
+python main.py bacen --series cdi --inicio 01/01/2025 --fim 30/06/2025 --formato xlsx --acumular
 ```
 
 ```
@@ -224,7 +224,51 @@ completo.
 | `--refresh-tail` | Dias no fim do intervalo sempre reconsultados na fonte (padrão: 7) |
 | `--log-level` | `DEBUG` mostra cada URL chamada |
 
-`python main.py --help` lista o catálogo completo de séries.
+`python main.py bacen --help` lista o catálogo completo de séries.
+
+## Fundos da CVM
+
+```bash
+python main.py cvm --cnpj 00.017.024/0001-53 \
+                   --inicio 01/05/2025 --fim 30/06/2025 --formato xlsx
+```
+
+```
+INFO | cvm_fundos | CVM 05/2025: 10.8 MB baixados.
+INFO | cvm_fundos | Fundo 00.017.024/0001-53: 1 linha duplicada da migração Res. 175
+                    removida (mesmo dia sob 'FI' e 'CLASSES - FIF', valores idênticos).
+INFO | quant_br   | Fundo 00.017.024/0001-53: cota de 38.483191 a 39.193675 —
+                    retorno acumulado de 1.8462% em 41 observações.
+```
+
+A CVM não tem API: publica um ZIP de 11 MB por mês, com um CSV de 50 MB contendo **todos**
+os fundos — meio milhão de linhas. Não há filtro por CNPJ na origem. Os meses fechados são
+imutáveis e ficam em cache; o mês corrente é sempre rebaixado, porque a CVM ainda está
+escrevendo nele.
+
+E, de novo, o formato desmente a intuição. **Este CSV brasileiro usa ponto decimal e data
+ISO** (`38.852959`, `2025-06-02`) — aplicar a regra BR aqui corromperia todos os valores.
+Foi por isso que o `parse_numeric` decide o formato pelo conteúdo, em vez de assumir.
+
+### As duas armadilhas da Resolução 175
+
+**O schema mudou.** Até meados de 2023 o cabeçalho era `TP_FUNDO;CNPJ_FUNDO;DT_COMPTC`;
+depois virou `TP_FUNDO_CLASSE;CNPJ_FUNDO_CLASSE;ID_SUBCLASSE;DT_COMPTC`. O pipeline detecta
+**pelo cabeçalho**, nunca por uma data de corte — a CVM pode republicar histórico, e um
+corte hardcoded quebraria em silêncio. Durante a migração, o mesmo fundo-dia aparece
+duplicado sob os dois tipos; a duplicata é removida, mas só depois de conferir que os
+valores realmente batem. Se divergirem, isso é conflito da fonte e o pipeline **grita** em
+vez de escolher um.
+
+**Um CNPJ pode ter várias subclasses, cada uma com cota própria.** No fundo
+`00.888.897/0001-31`, no mesmo dia, convivem as cotas 61,647 e 61,762. Nesse caso **não
+existe "a cota do fundo"** — devolver uma delas ao acaso daria um número plausível e errado.
+O pipeline se recusa a adivinhar:
+
+```
+ERROR | Fundo 00.888.897/0001-31 tem 2 subclasses, cada uma com cota própria:
+        ['MZMRC1747322915', 'RBMFN1747320951']. Informe qual usar com --subclasse.
+```
 
 ### Catálogo de séries
 
@@ -286,7 +330,7 @@ a planilha de feriados embutida no wheel.
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 114 testes; nenhum bate na rede real
+pytest -q          # 137 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy src config
@@ -298,7 +342,7 @@ As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
 
 - [x] BACEN SGS — fatia vertical completa
 - [x] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
-- [ ] CVM — informes diários de fundos
+- [x] CVM — informes diários de fundos
 - [ ] B3 — cotações históricas
 - [x] Capitalização em base 252 (fator acumulado, índice base 100)
 - [x] Cache incremental (só baixar o delta desde a última coleta)

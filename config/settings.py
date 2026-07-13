@@ -45,6 +45,11 @@ DAILY_RATE_UNIT: Final[str] = "% a.d."
 # ---------------------------------------------------------------------------
 BACEN_SGS_BASE_URL: Final[str] = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados"
 
+#: Informes diários de fundos da CVM: um ZIP por mês, com todos os fundos.
+CVM_INF_DIARIO_URL: Final[str] = (
+    "https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/inf_diario_fi_{ano}{mes:02d}.zip"
+)
+
 #: (connect, read). O BACEN é lento sob carga: read generoso, connect curto.
 HTTP_TIMEOUT: Final[tuple[float, float]] = (
     float(os.getenv("QBR_CONNECT_TIMEOUT", "5")),

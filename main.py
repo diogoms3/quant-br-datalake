@@ -31,10 +31,24 @@ from config.settings import (
 )
 from src.exporters.writers import SUPPORTED_FORMATS, export
 from src.fetchers.bacen_sgs import RawRecord, build_session, fetch_many, fetch_series
+from src.fetchers.cvm_fundos import (
+    CVMError,
+    download_month,
+    extract_records,
+    months_between,
+)
+from src.fetchers.cvm_fundos import build_session as cvm_session
+from src.processors.cvm_fundos import (
+    AmbiguousSubclassError,
+    ConflictingRecordsError,
+)
+from src.processors.cvm_fundos import accumulated_return as cvm_accumulated_return
+from src.processors.cvm_fundos import to_dataframe as cvm_to_dataframe
 from src.processors.rates import NonBusinessDayError, accumulate
 from src.processors.timeseries import merge_series, process_series
 from src.storage.cache import DEFAULT_REFRESH_TAIL_DAYS, RawCache
-from src.utils.br_parsing import BR_DATE_FORMAT, parse_br_date
+from src.storage.file_cache import FileCache, is_closed_month
+from src.utils.br_parsing import format_cnpj, normalize_cnpj, parse_br_date
 from src.utils.logger import get_logger, setup_logging
 
 logger = get_logger("quant_br")
@@ -63,33 +77,17 @@ def _parse_date_arg(value: str) -> date:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    """Monta o parser de argumentos da CLI.
+def _add_common_args(parser: argparse.ArgumentParser) -> None:
+    """Acrescenta os argumentos comuns a todas as fontes.
 
-    Returns:
-        Parser configurado.
+    Args:
+        parser: Parser (ou subparser) a receber os argumentos.
     """
-    catalog = "\n".join(
-        f"  {alias:<12} {spec.code:>6}  {spec.description} ({spec.unit})"
-        for alias, spec in SGS_SERIES.items()
-    )
-    parser = argparse.ArgumentParser(
-        prog="quant-br",
-        description="Coleta resiliente de séries temporais do BACEN SGS.",
-        epilog=f"Séries do catálogo (ou use o código numérico direto):\n{catalog}",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "--series",
-        required=True,
-        help="Séries separadas por vírgula. Apelidos do catálogo ou códigos SGS. "
-        "Ex.: selic,cdi,433",
-    )
     parser.add_argument(
         "--inicio",
         required=True,
         type=_parse_date_arg,
-        help=f"Data inicial, formato {BR_DATE_FORMAT.replace('%', '')} (ex.: 01/01/2024).",
+        help="Data inicial, formato dd/MM/aaaa (ex.: 01/01/2024).",
     )
     parser.add_argument(
         "--fim",
@@ -102,6 +100,101 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_FORMATS,
         help=f"Formatos de saída, separados por vírgula. Válidos: {','.join(SUPPORTED_FORMATS)}. "
         f"Padrão: {DEFAULT_FORMATS}",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=PROCESSED_DIR,
+        help=f"Diretório de saída (padrão: {PROCESSED_DIR}).",
+    )
+    parser.add_argument(
+        "--nome",
+        default=None,
+        help="Nome-base dos arquivos de saída (padrão: derivado do pedido).",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Ignora o cache e rebaixa tudo da fonte.",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Verbosidade dos logs (padrão: INFO).",
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Monta o parser de argumentos da CLI, com um subcomando por fonte.
+
+    Returns:
+        Parser configurado.
+    """
+    parser = argparse.ArgumentParser(
+        prog="quant-br",
+        description="Coleta resiliente de séries financeiras brasileiras.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sources = parser.add_subparsers(dest="fonte", required=True, metavar="FONTE")
+
+    _build_bacen_parser(sources)
+    _build_cvm_parser(sources)
+    return parser
+
+
+def _build_cvm_parser(sources: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Monta o subcomando `cvm`: informes diários de fundos.
+
+    Args:
+        sources: Registro de subcomandos do parser principal.
+    """
+    cvm = sources.add_parser(
+        "cvm",
+        help="Informes diários de fundos (CVM Dados Abertos).",
+        description="Coleta a série de cotas e patrimônio de fundos, por CNPJ.",
+        epilog=(
+            "Atenção: depois da Resolução 175, um CNPJ pode ter várias subclasses, cada uma\n"
+            "com cota própria. Nesse caso o pipeline exige --subclasse: não existe uma\n"
+            "'cota do fundo' única, e escolher uma ao acaso daria um número errado."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    cvm.add_argument(
+        "--cnpj",
+        required=True,
+        help="CNPJ do fundo, com ou sem pontuação. Vários separados por vírgula.",
+    )
+    cvm.add_argument(
+        "--subclasse",
+        default=None,
+        help="ID_SUBCLASSE a isolar, se o fundo tiver mais de uma.",
+    )
+    _add_common_args(cvm)
+
+
+def _build_bacen_parser(sources: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Monta o subcomando `bacen`: séries temporais do SGS.
+
+    Args:
+        sources: Registro de subcomandos do parser principal.
+    """
+    catalog = "\n".join(
+        f"  {alias:<12} {spec.code:>6}  {spec.description} ({spec.unit})"
+        for alias, spec in SGS_SERIES.items()
+    )
+    parser = sources.add_parser(
+        "bacen",
+        help="Séries temporais do BACEN SGS (Selic, CDI, câmbio, IPCA).",
+        description="Coleta resiliente de séries temporais do BACEN SGS.",
+        epilog=f"Séries do catálogo (ou use o código numérico direto):\n{catalog}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--series",
+        required=True,
+        help="Séries separadas por vírgula. Apelidos do catálogo ou códigos SGS. "
+        "Ex.: selic,cdi,433",
     )
     parser.add_argument(
         "--calendario",
@@ -120,25 +213,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "compor taxa diária sobre fim de semana inventa retorno.",
     )
     parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=PROCESSED_DIR,
-        help=f"Diretório de saída (padrão: {PROCESSED_DIR}).",
-    )
-    parser.add_argument(
-        "--nome",
-        default=None,
-        help="Nome-base dos arquivos de saída (padrão: derivado das séries e do período).",
-    )
-    parser.add_argument(
         "--no-raw",
         action="store_true",
         help="Não persiste o payload bruto em data/raw/.",
-    )
-    parser.add_argument(
-        "--no-cache",
-        action="store_true",
-        help="Ignora o cache e rebaixa o intervalo inteiro da API.",
     )
     parser.add_argument(
         "--refresh-tail",
@@ -150,13 +227,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "publicadas com atraso: sem isso, o dado que ainda não existia na coleta anterior "
         "nunca mais seria buscado.",
     )
-    parser.add_argument(
-        "--log-level",
-        default="INFO",
-        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
-        help="Verbosidade dos logs (padrão: INFO).",
-    )
-    return parser
+    _add_common_args(parser)
 
 
 def _resolve_specs(raw_arg: str) -> list[SeriesSpec]:
@@ -277,6 +348,138 @@ def _collect_with_cache(
     return results
 
 
+def _collect_cvm_months(
+    cnpjs: set[str],
+    start: date,
+    end: date,
+    cache: FileCache | None,
+) -> list[dict[str, str]]:
+    """Baixa e extrai os informes diários da CVM dos meses tocados pelo intervalo.
+
+    Um mês que falha não derruba os demais: o erro é logado e a coleta segue com o que der
+    (CLAUDE.md §4). Meses já fechados vêm do cache; o mês corrente é sempre rebaixado,
+    porque a CVM ainda está escrevendo nele.
+
+    Args:
+        cnpjs: CNPJs desejados, já normalizados.
+        start: Data inicial, inclusiva.
+        end: Data final, inclusiva.
+        cache: Cache dos ZIPs mensais, ou `None` para ignorá-lo.
+
+    Returns:
+        Registros brutos de todos os meses coletados com sucesso.
+    """
+    records: list[dict[str, str]] = []
+
+    with cvm_session() as session:
+        for year, month in months_between(start, end):
+            name = f"inf_diario_fi_{year}{month:02d}.zip"
+            cacheable = cache is not None and is_closed_month(year, month)
+
+            content = cache.get(name) if cacheable and cache else None
+
+            if content is None:
+                try:
+                    content = download_month(year, month, session)
+                except Exception as exc:  # noqa: BLE001 — isolamento deliberado por mês
+                    logger.error("CVM %02d/%d: mês não coletado. Causa: %s", month, year, exc)
+                    continue
+                if cacheable and cache:
+                    cache.put(name, content)
+
+            try:
+                records.extend(extract_records(content, cnpjs))
+            except CVMError as exc:
+                logger.error("CVM %02d/%d: extração falhou. Causa: %s", month, year, exc)
+
+    return records
+
+
+def _run_cvm(args: argparse.Namespace) -> int:
+    """Executa o pipeline da CVM: informes diários de fundos.
+
+    Args:
+        args: Argumentos já parseados da CLI.
+
+    Returns:
+        Código de saída: `0` sucesso; `2` falha.
+    """
+    start: date = args.inicio
+    end: date = args.fim
+    formats = [f.strip() for f in args.formato.split(",") if f.strip()]
+
+    if start > end:
+        logger.error("Intervalo inválido: --inicio (%s) é posterior a --fim (%s).", start, end)
+        return 2
+
+    try:
+        cnpjs = [normalize_cnpj(c) for c in args.cnpj.split(",") if c.strip()]
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 2
+
+    logger.info(
+        "Pipeline CVM iniciado | %d fundo(s): %s | período %s a %s | formatos: %s",
+        len(cnpjs),
+        ", ".join(format_cnpj(c) for c in cnpjs),
+        start,
+        end,
+        ", ".join(formats),
+    )
+
+    cache = None if args.no_cache else FileCache(CACHE_DIR / "cvm")
+    records = _collect_cvm_months(set(cnpjs), start, end, cache)
+
+    if not records:
+        logger.error("Nenhum informe coletado. Abortando.")
+        return 2
+
+    frames: list[pd.DataFrame] = []
+    for cnpj in cnpjs:
+        try:
+            frame = cvm_to_dataframe(records, cnpj, subclasse=args.subclasse)
+        except (AmbiguousSubclassError, ConflictingRecordsError, ValueError) as exc:
+            logger.error("%s", exc)
+            continue
+
+        # A janela pedida pode ser menor que o mês inteiro que a CVM entrega.
+        frame = frame.loc[str(start) : str(end)]
+        if frame.empty:
+            logger.warning("Fundo %s: sem observações no período.", format_cnpj(cnpj))
+            continue
+
+        retorno = cvm_accumulated_return(frame)
+        logger.info(
+            "Fundo %s: cota de %.6f a %.6f — retorno acumulado de %.4f%% em %d observações.",
+            format_cnpj(cnpj),
+            frame["cota"].iloc[0],
+            frame["cota"].iloc[-1],
+            retorno,
+            len(frame),
+        )
+        frames.append(frame.add_prefix(f"{cnpj}_") if len(cnpjs) > 1 else frame)
+
+    if not frames:
+        logger.error("Nenhum fundo pôde ser processado. Abortando.")
+        return 2
+
+    panel = merge_series(frames)
+    basename = args.nome or f"cvm_{'_'.join(cnpjs)}_{start:%Y%m%d}_{end:%Y%m%d}"
+    written = export(panel, args.output_dir, basename, formats)
+
+    if not written:
+        logger.error("Nenhum arquivo foi escrito.")
+        return 2
+
+    logger.info(
+        "Pipeline concluído: %d arquivo(s) em %s -> %s",
+        len(written),
+        args.output_dir,
+        ", ".join(p.name for p in written),
+    )
+    return 0
+
+
 def _accumulate_if_rate(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
     """Capitaliza a série, se ela for uma taxa diária. Caso contrário, devolve inalterada.
 
@@ -326,7 +529,28 @@ def _default_basename(specs: list[SeriesSpec], start: date, end: date) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
-    """Executa o pipeline ponta a ponta.
+    """Despacha para o pipeline da fonte escolhida.
+
+    Args:
+        args: Argumentos já parseados da CLI.
+
+    Returns:
+        Código de saída do pipeline.
+
+    Raises:
+        ValueError: Se a fonte não for reconhecida.
+    """
+    match args.fonte:
+        case "bacen":
+            return _run_bacen(args)
+        case "cvm":
+            return _run_cvm(args)
+        case _:
+            raise ValueError(f"Fonte desconhecida: {args.fonte!r}.")
+
+
+def _run_bacen(args: argparse.Namespace) -> int:
+    """Executa o pipeline do BACEN SGS ponta a ponta.
 
     Args:
         args: Argumentos já parseados da CLI.
