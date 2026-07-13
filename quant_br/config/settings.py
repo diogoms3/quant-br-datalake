@@ -56,6 +56,11 @@ CVM_INF_DIARIO_URL: Final[str] = (
     "https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/inf_diario_fi_{ano}{mes:02d}.zip"
 )
 
+#: Arquivo consolidado de negociação da B3 — o download é em duas etapas: pede-se um token
+#: e só então se baixa o arquivo.
+B3_REQUESTNAME_URL: Final[str] = "https://arquivos.b3.com.br/api/download/requestname"
+B3_DOWNLOAD_URL: Final[str] = "https://arquivos.b3.com.br/api/download/"
+
 #: (connect, read). O BACEN é lento sob carga: read generoso, connect curto.
 HTTP_TIMEOUT: Final[tuple[float, float]] = (
     float(os.getenv("QBR_CONNECT_TIMEOUT", "5")),

@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-160%20passing-brightgreen)](./tests)
-[![Cobertura](https://img.shields.io/badge/cobertura-90%25-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-186%20passing-brightgreen)](./tests)
+[![Cobertura](https://img.shields.io/badge/cobertura-89%25-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
-[![Fontes](https://img.shields.io/badge/fontes-BACEN%20%C2%B7%20CVM-005c9e)](https://dados.cvm.gov.br/)
+[![Fontes](https://img.shields.io/badge/fontes-BACEN%20%C2%B7%20CVM%20%C2%B7%20B3-005c9e)](https://arquivos.b3.com.br/)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)](./LICENSE)
 
 > **Coleta resiliente de séries financeiras brasileiras.** Um comando, e a Selic, o CDI e o
@@ -110,7 +110,7 @@ pip install -e ".[dev]"
 o dado chega tratado em memória — sem CSV intermediário, sem subprocess.
 
 ```python
-from quant_br import serie, fundo, retorno_acumulado, retorno_anualizado
+from quant_br import serie, fundo, curva_di, retorno_acumulado, retorno_anualizado
 
 cdi = serie("cdi", "01/01/2025", "30/06/2025", acumular=True)
 retorno_acumulado(cdi)      # 6.4194  (%)
@@ -119,6 +119,14 @@ cdi["cdi_diario_indice_100"].iloc[-1]    # 106.42 — R$100 viraram isso
 
 fii = fundo("00.017.024/0001-53", "01/05/2025", "30/06/2025")
 retorno_acumulado(fii)      # 1.8462  (%) — pela razão entre cotas
+
+curva = curva_di("10/07/2026")           # a curva de juros do Brasil
+curva[["contrato", "du", "taxa"]].head(3)
+#             contrato   du    taxa
+# vencimento
+# 2026-08-03    DI1Q26   16  14.152
+# 2026-09-01    DI1U26   37  14.045
+# 2026-10-01    DI1V26   58  13.981
 ```
 
 O que vem de graça em toda chamada: reamostragem nos **dias úteis da ANBIMA**, `ffill` nos
@@ -257,6 +265,57 @@ completo.
 
 `quant-br bacen --help` lista o catálogo completo de séries.
 
+## A curva de juros (B3)
+
+O DI1 é o contrato mais líquido do país e **é** a curva de juros brasileira: cada vencimento
+é uma taxa pré-fixada em base 252. É o insumo de marcação de renda fixa, inflação implícita,
+risco de carrego e precificação de swap.
+
+```bash
+quant-br b3 --dia 10/07/2026 --formato xlsx
+```
+
+```
+INFO | b3_di | B3 2026-07-10: curva de DI com 46 vencimentos (2026-08-03 a 2041-01-02);
+               taxas de 13.856% a 14.267% a.a.
+```
+
+| vencimento | contrato | du | taxa | pu |
+|------------|----------|------|--------|----------|
+| 2026-08-03 | DI1Q26 | 16 | 14.152 | 99163.14 |
+| 2027-01-04 | DI1F27 | 120 | 13.906 | 93988.14 |
+| 2041-01-02 | DI1F41 | 3626 | 14.196 | 14807.02 |
+
+Três regras de domínio que **não estão no arquivo** e sem as quais a curva sai errada:
+
+**O código carrega o vencimento.** `DI1F27` = mês `F` (janeiro), ano 2027, pela convenção de
+futuros (F=jan, G=fev, H=mar, J=abr, K=mai, M=jun, N=jul, Q=ago, U=set, V=out, X=nov, Z=dez).
+
+**O vencimento é o 1º dia útil do mês**, não o dia 1º. Em 2027, 01/01 é feriado e 02–03/01 é
+fim de semana: o `DI1F27` vence em **04/01/2027**. Sem o calendário da ANBIMA, essa data sai
+errada e todo o resto desaba.
+
+**A contagem de dias úteis inclui a data de referência e exclui o vencimento.** Errar por um
+único dia é visível: contar 119 em vez de 120 no `DI1F27` produzia um PU R$ 48 acima do
+publicado pela B3. Foi assim que a convenção foi confirmada aqui.
+
+### A curva audita a si mesma
+
+Com as três regras, o PU se reconstrói a partir da taxa:
+
+```
+PU = 100.000 / (1 + taxa/100) ** (du / 252)
+```
+
+O pipeline faz essa conta em **todos** os vencimentos e confere contra o PU publicado pela
+B3. No pregão de 10/07/2026, o erro máximo foi de **meio centavo** — em 46 contratos, um
+deles a 3.626 dias úteis (14 anos) de distância. É puro arredondamento das duas casas
+decimais da B3.
+
+Isso não valida só o parser: valida o **calendário da ANBIMA ao longo de 14 anos de
+contagem** e a convenção de dias úteis. Se qualquer um dos dois estiver errado, a identidade
+não fecha e o pipeline levanta erro em vez de entregar uma curva torta.
+
 ## Fundos da CVM
 
 ```bash
@@ -361,7 +420,7 @@ a planilha de feriados embutida no wheel.
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 160 testes; nenhum bate na rede real
+pytest -q          # 186 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy quant_br
@@ -374,7 +433,7 @@ As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
 - [x] BACEN SGS — fatia vertical completa
 - [x] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
 - [x] CVM — informes diários de fundos
-- [ ] B3 — cotações históricas
+- [x] B3 — curva de juros DI futuro
 - [x] Capitalização em base 252 (fator acumulado, índice base 100)
 - [x] Cache incremental (só baixar o delta desde a última coleta)
 

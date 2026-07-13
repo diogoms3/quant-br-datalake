@@ -15,11 +15,12 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
 
+from quant_br.api import curva_di
 from quant_br.config.settings import (
     CACHE_DIR,
     DAILY_RATE_UNIT,
@@ -30,6 +31,7 @@ from quant_br.config.settings import (
     resolve_series,
 )
 from quant_br.exporters.writers import SUPPORTED_FORMATS, export
+from quant_br.fetchers.b3_futuros import B3Error
 from quant_br.fetchers.bacen_sgs import RawRecord, build_session, fetch_many, fetch_series
 from quant_br.fetchers.cvm_fundos import (
     CVMError,
@@ -38,6 +40,7 @@ from quant_br.fetchers.cvm_fundos import (
     months_between,
 )
 from quant_br.fetchers.cvm_fundos import build_session as cvm_session
+from quant_br.processors.b3_di import InconsistentCurveError
 from quant_br.processors.cvm_fundos import (
     AmbiguousSubclassError,
     ConflictingRecordsError,
@@ -49,6 +52,7 @@ from quant_br.processors.timeseries import merge_series, process_series
 from quant_br.storage.cache import DEFAULT_REFRESH_TAIL_DAYS, RawCache
 from quant_br.storage.file_cache import FileCache, is_closed_month
 from quant_br.utils.br_parsing import format_cnpj, normalize_cnpj, parse_br_date
+from quant_br.utils.calendar_br import previous_business_day
 from quant_br.utils.logger import get_logger, setup_logging
 
 logger = get_logger("quant_br")
@@ -140,7 +144,54 @@ def _build_parser() -> argparse.ArgumentParser:
 
     _build_bacen_parser(sources)
     _build_cvm_parser(sources)
+    _build_b3_parser(sources)
     return parser
+
+
+def _build_b3_parser(sources: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Monta o subcomando `b3`: curva de juros DI futuro.
+
+    Args:
+        sources: Registro de subcomandos do parser principal.
+    """
+    b3 = sources.add_parser(
+        "b3",
+        help="Curva de juros DI futuro (B3).",
+        description="Monta a curva de DI de um pregão: vencimento, dias úteis, taxa e PU.",
+        epilog=(
+            "A curva é auditada na montagem: o PU é reconstruído a partir da taxa\n"
+            "(100.000 / (1+i)^(du/252)) e conferido contra o PU publicado pela B3.\n"
+            "Divergência acima de meio centavo levanta erro — o que também protege\n"
+            "contra calendário desatualizado ou convenção de contagem errada."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    b3.add_argument(
+        "--dia",
+        type=_parse_date_arg,
+        default=None,
+        help="Data do pregão, em dd/MM/aaaa (padrão: o último dia útil).",
+    )
+    b3.add_argument(
+        "--formato",
+        default=DEFAULT_FORMATS,
+        help=f"Formatos de saída. Válidos: {','.join(SUPPORTED_FORMATS)}. "
+        f"Padrão: {DEFAULT_FORMATS}",
+    )
+    b3.add_argument(
+        "--output-dir",
+        type=Path,
+        default=PROCESSED_DIR,
+        help=f"Diretório de saída (padrão: {PROCESSED_DIR}).",
+    )
+    b3.add_argument("--nome", default=None, help="Nome-base dos arquivos de saída.")
+    b3.add_argument("--no-cache", action="store_true", help="Ignora o cache e rebaixa o pregão.")
+    b3.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Verbosidade dos logs (padrão: INFO).",
+    )
 
 
 def _build_cvm_parser(sources: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -545,8 +596,49 @@ def run(args: argparse.Namespace) -> int:
             return _run_bacen(args)
         case "cvm":
             return _run_cvm(args)
+        case "b3":
+            return _run_b3(args)
         case _:
             raise ValueError(f"Fonte desconhecida: {args.fonte!r}.")
+
+
+def _run_b3(args: argparse.Namespace) -> int:
+    """Executa o pipeline da B3: monta e exporta a curva de DI de um pregão.
+
+    Args:
+        args: Argumentos já parseados da CLI.
+
+    Returns:
+        Código de saída: `0` sucesso; `2` falha.
+    """
+    formats = [f.strip() for f in args.formato.split(",") if f.strip()]
+    dia: date = args.dia or previous_business_day(date.today() + timedelta(days=1))
+
+    try:
+        curva = curva_di(dia, cache=not args.no_cache)
+    except (B3Error, InconsistentCurveError, ValueError) as exc:
+        logger.error("Curva de DI não montada. %s", exc)
+        return 2
+
+    if curva.empty:
+        logger.error("Nenhum contrato de DI no pregão. Abortando.")
+        return 2
+
+    basename = args.nome or f"curva_di_{dia:%Y%m%d}"
+    written = export(curva, args.output_dir, basename, formats)
+
+    if not written:
+        logger.error("Nenhum arquivo foi escrito.")
+        return 2
+
+    logger.info(
+        "Curva exportada: %d vencimentos, de %.3f%% a %.3f%% a.a. -> %s",
+        len(curva),
+        curva["taxa"].min(),
+        curva["taxa"].max(),
+        ", ".join(p.name for p in written),
+    )
+    return 0
 
 
 def _run_bacen(args: argparse.Namespace) -> int:

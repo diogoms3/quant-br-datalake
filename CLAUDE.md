@@ -54,6 +54,15 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
   `quant_br/processors/rates.py` valida o índice e se recusa a rodar sobre dia não-útil.
 - Só faz sentido capitalizar o que é **taxa** (`% a.d.`). Câmbio é preço; IPCA é variação
   mensal. Compor qualquer um dos dois produz número sem significado.
+- **DI futuro**: o código do contrato carrega o vencimento (`DI1F27` = janeiro/2027, pela
+  convenção de letras F..Z), o vencimento é o **1º dia útil do mês** (não o dia 1º), e a
+  contagem de dias úteis **inclui a data de referência e exclui o vencimento**. Errar
+  qualquer uma das três produz PU errado. Sempre que houver identidade entre grandezas
+  publicadas (PU e taxa), **use-a para auditar a fonte e o próprio código** — foi ela que
+  confirmou a convenção de contagem e valida o calendário ao longo de 14 anos.
+- **`NaN` é ausência, não número.** Um campo vazio de CSV chega ao parser como `NaN`;
+  devolvê-lo como float deixa o buraco passar por valor válido, e passa em silêncio —
+  toda comparação com `NaN` é falsa, então nenhuma validação o pega.
 - **APIs instáveis**: BACEN/CVM caem, retornam 200 com corpo vazio, ou devolvem HTML de
   erro com `Content-Type: application/json`. Trate o conteúdo, não só o status code.
 - **Séries podem não existir** ou vir vazias para o intervalo pedido. Isso é um caso

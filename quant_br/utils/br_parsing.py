@@ -12,6 +12,7 @@ Armadilhas cobertas:
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 
 #: Formato canônico de data das fontes brasileiras (BACEN SGS, CVM, B3).
@@ -136,7 +137,10 @@ def parse_numeric(value: str | float | int | None) -> float | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        # `NaN` é ausência, não número. Um campo vazio de CSV chega aqui como NaN, e
+        # devolvê-lo como float deixaria o buraco passar por valor válido — silenciosamente,
+        # já que toda comparação com NaN é falsa e nenhuma validação o pega.
+        return None if math.isnan(value) else float(value)
 
     cleaned = value.strip()
     if cleaned.lower() in _NULL_TOKENS:

@@ -17,31 +17,85 @@ Estabilidade: este módulo é o **contrato público**. O que está em `quant_br.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 
 from quant_br.config.settings import CACHE_DIR, SGS_SERIES, SeriesSpec, resolve_series
+from quant_br.fetchers.b3_futuros import fetch_trading_day
 from quant_br.fetchers.bacen_sgs import build_session, fetch_series
 from quant_br.fetchers.cvm_fundos import build_session as cvm_session
 from quant_br.fetchers.cvm_fundos import download_month, extract_records, months_between
+from quant_br.processors.b3_di import parse_curve
 from quant_br.processors.cvm_fundos import to_dataframe as cvm_to_dataframe
 from quant_br.processors.rates import accumulate, accumulated_return, annualized_252
 from quant_br.processors.timeseries import CalendarMode, merge_series, process_series
 from quant_br.storage.cache import DEFAULT_REFRESH_TAIL_DAYS, RawCache
 from quant_br.storage.file_cache import FileCache, is_closed_month
 from quant_br.utils.br_parsing import normalize_cnpj, parse_br_date
+from quant_br.utils.calendar_br import previous_business_day
 from quant_br.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 __all__ = [
     "catalogo",
+    "curva_di",
     "fundo",
     "retorno_acumulado",
     "retorno_anualizado",
     "serie",
 ]
+
+
+def curva_di(dia: str | date | None = None, cache: bool = True) -> pd.DataFrame:
+    """Devolve a curva de juros DI futuro de um pregão — a curva de referência do Brasil.
+
+    Cada linha é um vencimento negociado, com a taxa de ajuste em % ao ano na base 252 e o
+    PU correspondente. O vencimento é deduzido do código do contrato (`DI1F27` -> janeiro de
+    2027) e cai sempre no **primeiro dia útil** do mês, pelo calendário da ANBIMA.
+
+    A curva é auditada na montagem: o PU é reconstruído a partir da taxa
+    (`100.000 / (1+i)^(du/252)`) e conferido contra o PU publicado pela B3. Divergência
+    acima de meio centavo levanta erro — o que também protege contra calendário
+    desatualizado ou convenção de contagem errada.
+
+    Args:
+        dia: Data do pregão, em `dd/MM/aaaa` ou `date`. O padrão é o último dia útil.
+        cache: Se `True` (padrão), reaproveita o arquivo de pregão já baixado. Um pregão
+            fechado é imutável, então o cache nunca expira.
+
+    Returns:
+        `DataFrame` indexado pelo vencimento, com `contrato`, `du`, `taxa`, `pu` e
+        `pu_teorico`, do vencimento mais curto ao mais longo.
+
+    Raises:
+        B3NoSessionError: Não houve pregão na data.
+        InconsistentCurveError: O PU publicado não reconcilia com a taxa publicada.
+
+    Example:
+        >>> curva = curva_di("10/07/2026")
+        >>> curva[["contrato", "du", "taxa"]].head(3)
+                    contrato   du    taxa
+        vencimento
+        2026-08-03    DI1Q26   16  14.650
+        2026-09-01    DI1U26   36  14.649
+        2026-10-01    DI1V26   57  14.638
+    """
+    reference = _as_date(dia, previous_business_day(date.today() + timedelta(days=1)))
+
+    store = FileCache(CACHE_DIR / "b3") if cache else None
+    name = f"b3_pregao_{reference:%Y%m%d}.csv"
+
+    content = store.get(name) if store else None
+    if content is None:
+        text = fetch_trading_day(reference)
+        if store:
+            store.put(name, text.encode("latin-1"))
+    else:
+        text = content.decode("latin-1")
+
+    return parse_curve(text, reference)
 
 
 def _as_date(value: str | date | None, default: date) -> date:

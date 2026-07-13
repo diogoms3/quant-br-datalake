@@ -98,6 +98,13 @@ def test_parse_numeric_ausente_vira_none():
     assert parse_numeric(None) is None
 
 
+def test_parse_numeric_nan_e_ausencia_nao_numero():
+    # Regressão: um campo vazio de CSV chega aqui como NaN (float). Devolvê-lo como número
+    # deixava o buraco passar por valor válido — e passava silencioso, porque toda
+    # comparação com NaN é falsa e nenhuma validação o pegava.
+    assert parse_numeric(float("nan")) is None
+
+
 # --- retry -----------------------------------------------------------------
 
 

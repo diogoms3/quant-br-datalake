@@ -18,6 +18,7 @@ público completo.
 
 from quant_br.api import (
     catalogo,
+    curva_di,
     fundo,
     retorno_acumulado,
     retorno_anualizado,
@@ -29,6 +30,7 @@ __version__ = "0.2.0"
 __all__ = [
     "__version__",
     "catalogo",
+    "curva_di",
     "fundo",
     "retorno_acumulado",
     "retorno_anualizado",
