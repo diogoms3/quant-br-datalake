@@ -22,6 +22,10 @@ RAW_DIR: Final[Path] = DATA_DIR / "raw"
 PROCESSED_DIR: Final[Path] = DATA_DIR / "processed"
 LOG_DIR: Final[Path] = PROJECT_ROOT / "logs"
 
+#: Cache incremental do payload bruto. Sem ele, um cron diário que acompanha séries desde
+#: 2010 rebaixa 15 anos de histórico toda madrugada para achar uma linha nova.
+CACHE_DIR: Final[Path] = DATA_DIR / "cache"
+
 #: Calendário de feriados bancários da ANBIMA. Vive em `config/` (e não em `data/`, que é
 #: ignorado pelo git) porque é dado de referência versionado: sem ele, todo cálculo em
 #: dias úteis — base 252, a convenção de CDI e Selic — quebra num clone limpo.

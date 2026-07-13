@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from config.settings import (
+    CACHE_DIR,
     DAILY_RATE_UNIT,
     PROCESSED_DIR,
     RAW_DIR,
@@ -29,9 +30,10 @@ from config.settings import (
     resolve_series,
 )
 from src.exporters.writers import SUPPORTED_FORMATS, export
-from src.fetchers.bacen_sgs import RawRecord, fetch_many
+from src.fetchers.bacen_sgs import RawRecord, build_session, fetch_many, fetch_series
 from src.processors.rates import NonBusinessDayError, accumulate
 from src.processors.timeseries import merge_series, process_series
+from src.storage.cache import DEFAULT_REFRESH_TAIL_DAYS, RawCache
 from src.utils.br_parsing import BR_DATE_FORMAT, parse_br_date
 from src.utils.logger import get_logger, setup_logging
 
@@ -134,6 +136,21 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Não persiste o payload bruto em data/raw/.",
     )
     parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Ignora o cache e rebaixa o intervalo inteiro da API.",
+    )
+    parser.add_argument(
+        "--refresh-tail",
+        type=int,
+        default=DEFAULT_REFRESH_TAIL_DAYS,
+        metavar="DIAS",
+        help="Quantos dias no fim do intervalo são sempre reconsultados na fonte, mesmo já "
+        f"estando em cache (padrão: {DEFAULT_REFRESH_TAIL_DAYS}). Séries do BACEN são "
+        "publicadas com atraso: sem isso, o dado que ainda não existia na coleta anterior "
+        "nunca mais seria buscado.",
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -188,6 +205,76 @@ def _persist_raw(payloads: dict[str, list[RawRecord]], start: date, end: date) -
         path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
         logger.debug("Raw persistido: %s (%d registros)", path, len(records))
     logger.info("Payload bruto preservado em %s", RAW_DIR)
+
+
+def _collect_with_cache(
+    specs: list[SeriesSpec],
+    start: date,
+    end: date,
+    cache: RawCache,
+    refresh_tail: int,
+) -> dict[str, list[RawRecord]]:
+    """Coleta as séries usando o cache incremental: só o que falta vai à rede.
+
+    Mantém o mesmo contrato de isolamento de `fetch_many` (CLAUDE.md §4): uma série que
+    falha na rede não derruba as demais. Se a rede falhar mas o cache já tiver o intervalo
+    inteiro, a série é servida do disco e o pipeline nem percebe a queda da API.
+
+    Args:
+        specs: Séries a coletar.
+        start: Data inicial, inclusiva.
+        end: Data final, inclusiva.
+        cache: Cache do payload bruto.
+        refresh_tail: Dias no fim do intervalo que são sempre reconsultados.
+
+    Returns:
+        Mapa `nome legível -> registros brutos`, só com as séries obtidas com sucesso.
+    """
+    results: dict[str, list[RawRecord]] = {}
+
+    with build_session() as session:
+        for spec in specs:
+            missing = cache.missing_ranges(spec.code, start, end, refresh_tail)
+
+            if not missing:
+                logger.info(
+                    "SGS %d (%s): intervalo já em cache; nenhuma chamada à rede.",
+                    spec.code,
+                    spec.name,
+                )
+            else:
+                logger.info(
+                    "SGS %d (%s): %d intervalo(s) a baixar — %s",
+                    spec.code,
+                    spec.name,
+                    len(missing),
+                    ", ".join(f"{a} a {b}" for a, b in missing),
+                )
+
+            try:
+                for range_start, range_end in missing:
+                    fetched = fetch_series(spec, range_start, range_end, session=session)
+                    cache.save(spec.code, fetched, range_start, range_end)
+            except Exception as exc:  # noqa: BLE001 — isolamento deliberado por série
+                logger.error(
+                    "SGS %d (%s): coleta abortada. Causa: %s",
+                    spec.code,
+                    spec.name,
+                    exc,
+                )
+                # Se o cache já cobre o pedido, a série é entregue mesmo com a API fora do ar.
+                covered = cache.coverage(spec.code)
+                if not (covered and covered.start <= start and covered.end >= end):
+                    continue
+                logger.warning(
+                    "SGS %d (%s): servindo do cache apesar da falha de rede.",
+                    spec.code,
+                    spec.name,
+                )
+
+            results[spec.name] = cache.load(spec.code, start, end)
+
+    return results
 
 
 def _accumulate_if_rate(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
@@ -268,7 +355,10 @@ def run(args: argparse.Namespace) -> int:
     )
 
     # --- 1. Coleta (isolada por série: uma falha não derruba as demais) ---
-    payloads = fetch_many(specs, start, end)
+    if args.no_cache:
+        payloads = fetch_many(specs, start, end)
+    else:
+        payloads = _collect_with_cache(specs, start, end, RawCache(CACHE_DIR), args.refresh_tail)
 
     failed = [s.name for s in specs if s.name not in payloads]
     if failed:

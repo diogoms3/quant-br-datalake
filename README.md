@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-96%20passing-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-114%20passing-brightgreen)](./tests)
 [![Cobertura](https://img.shields.io/badge/cobertura-91%25-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
@@ -65,20 +65,20 @@ fetcher novo — nada mais muda.
                   └──────┬───────┘
        ┌─────────────────┼─────────────────┐
        ▼                 ▼                 ▼
-┌─────────────┐   ┌─────────────┐   ┌─────────────┐
-│  fetchers/  │   │ processors/ │   │  exporters/ │
-│             │   │             │   │             │
-│ só rede.    │──▶│ só transfor-│──▶│ só escrita. │
-│ retry, time-│   │ mação. parse│   │ csv · json  │
-│ out, valida │   │ BR, ffill,  │   │ parquet·xlsx│
-│ o corpo.    │   │ base 252.   │   │             │
-└─────────────┘   └─────────────┘   └─────────────┘
-       │                                   │
-       ▼                                   ▼
-  data/raw/                          data/processed/
-  (payload bruto,                    (painel tratado,
-   reprocessável                      pronto para uso)
-   offline)
+┌─────────────┐  ┌───────────┐  ┌─────────────┐  ┌─────────────┐
+│  fetchers/  │  │ storage/  │  │ processors/ │  │  exporters/ │
+│             │  │           │  │             │  │             │
+│ só rede.    │─▶│ só disco. │─▶│ só transfor-│─▶│ só escrita. │
+│ retry, time-│  │ cache do  │  │ mação. parse│  │ csv · json  │
+│ out, valida │  │ bruto: só │  │ BR, ffill,  │  │ parquet·xlsx│
+│ o corpo.    │  │ o delta.  │  │ base 252.   │  │             │
+└─────────────┘  └───────────┘  └─────────────┘  └─────────────┘
+                       │                               │
+                       ▼                               ▼
+                  data/cache/                   data/processed/
+                  data/raw/                     (painel tratado,
+                  (bruto, reprocessável          pronto para uso)
+                   offline)
 
           ┌────────────────────────────────────────────────┐
  utils/   │ logger · retry+backoff · parsing BR · calendário│  transversal
@@ -177,6 +177,39 @@ de CDI acumulado que o próprio BACEN publica — 0,006 p.p., exatamente a ordem
 do arredondamento sobre 122 dias. Para valor contratual, use a série oficial acumulada;
 para análise, a composição diária é fiel.
 
+### Cache incremental: pronto para o cron
+
+Sem cache, um cron diário que acompanha séries desde 2020 rebaixa cinco anos de histórico
+toda madrugada só para descobrir a linha de ontem. O pipeline guarda o payload bruto e, na
+execução seguinte, pede à API **apenas o que falta**:
+
+```
+1ª rodada  | 4 séries, 5 anos | 4.131 observações baixadas | 23s
+2ª rodada  | mesmo pedido     |    16 observações baixadas |  2s
+```
+
+E o resultado é bit a bit idêntico ao de uma coleta sem cache — verificado com
+`assert_frame_equal` sobre o painel inteiro.
+
+Duas decisões sustentam a corretude:
+
+**A cobertura é metadado explícito, não inferida do dado.** Se o cache olhasse apenas as
+datas presentes para deduzir o que já baixou, todo fim de semana e feriado — em que a fonte
+legitimamente não publica — pareceria um buraco, e seria rebaixado eternamente. O cache
+registra "pedi de X a Y e a fonte respondeu isto", separando **"não existe" de "não
+busquei"**.
+
+**A cauda é sempre revalidada.** Séries do BACEN são publicadas com atraso: pedir hoje o
+dado de hoje devolve vazio, mas o valor aparece amanhã. Sem revalidar o fim do intervalo,
+aquele dia ficaria permanentemente vazio no cache. Os últimos 7 dias (`--refresh-tail`) são
+sempre reconsultados, e o que voltar sobrescreve o que estava guardado — o que também pega
+revisões de valor pela fonte.
+
+De brinde, o cache dá **resiliência**: se a API cair mas o intervalo pedido já estiver
+guardado, a série é entregue do disco e o pipeline nem percebe a queda. Se o cache não
+cobrir o pedido, a série falha honestamente, em vez de entregar dado parcial fingindo estar
+completo.
+
 ### Opções
 
 | Flag | Descrição |
@@ -187,6 +220,8 @@ para análise, a composição diária é fiel.
 | `--calendario` | `util` (padrão): dias úteis da ANBIMA. `corrido`: inclui fim de semana e feriado. `nativo`: sem reamostragem, ideal para IPCA/IGP-M |
 | `--acumular` | Capitaliza as taxas diárias (Selic, CDI) em base 252 e acrescenta fator acumulado e índice base 100 |
 | `--output-dir` | Destino da exportação (padrão: `data/processed/`) |
+| `--no-cache` | Ignora o cache e rebaixa o intervalo inteiro |
+| `--refresh-tail` | Dias no fim do intervalo sempre reconsultados na fonte (padrão: 7) |
 | `--log-level` | `DEBUG` mostra cada URL chamada |
 
 `python main.py --help` lista o catálogo completo de séries.
@@ -251,7 +286,7 @@ a planilha de feriados embutida no wheel.
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 96 testes; nenhum bate na rede real
+pytest -q          # 114 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy src config
@@ -266,7 +301,7 @@ As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
 - [ ] CVM — informes diários de fundos
 - [ ] B3 — cotações históricas
 - [x] Capitalização em base 252 (fator acumulado, índice base 100)
-- [ ] Cache incremental (só baixar o delta desde a última coleta)
+- [x] Cache incremental (só baixar o delta desde a última coleta)
 
 ## Licença
 

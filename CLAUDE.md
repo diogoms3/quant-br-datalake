@@ -108,13 +108,18 @@ O `.xlsx` é entregável de cliente — feio não serve.
 Nada de script gigante. Camadas com fronteira clara e dependência unidirecional:
 
 ```
-config/     -> constantes, códigos de séries, paths. Sem lógica.
+config/     -> constantes, códigos de séries, paths, calendário. Sem lógica.
 src/fetchers/    -> só fala com a rede. Devolve dado BRUTO. Não limpa, não tipa.
+src/storage/     -> só disco. Cache do bruto. Não fala com a rede, não transforma.
 src/processors/  -> só transforma. Recebe bruto, devolve DataFrame tratado. Sem I/O de rede.
 src/exporters/   -> só escreve. Recebe DataFrame tratado. Não transforma.
 src/utils/       -> logger, retry, helpers de data BR. Sem dependência das camadas acima.
 main.py          -> orquestra via CLI (argparse). Única camada que conhece todas as outras.
 ```
+
+O cache **não** vive dentro do fetcher: quem decide o que já se tem é o orquestrador, e o
+fetcher continua sendo uma função pura de rede. Isso mantém o fetcher testável sem disco e
+o cache testável sem rede.
 
 Regra: um `fetcher` nunca importa um `exporter`. Um `processor` nunca faz `requests.get`.
 Se você precisar violar isso, a abstração está errada — pare e repense.

@@ -215,7 +215,7 @@ def fetch_series(
         ValueError: Intervalo inválido.
     """
     owns_session = session is None
-    session = session or _build_session()
+    session = session or build_session()
 
     try:
         windows = _split_windows(start, end, SGS_MAX_WINDOW_DAYS)
@@ -278,7 +278,7 @@ def fetch_many(
     """
     results: dict[str, list[RawRecord]] = {}
 
-    with _build_session() as session:
+    with build_session() as session:
         for spec in specs:
             try:
                 results[spec.name] = fetch_series(spec, start, end, session=session)
@@ -293,7 +293,7 @@ def fetch_many(
     return results
 
 
-def _build_session() -> requests.Session:
+def build_session() -> requests.Session:
     """Cria uma sessão HTTP com o User-Agent do projeto.
 
     Returns:
