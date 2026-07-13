@@ -1,0 +1,209 @@
+# quant-br-datalake
+
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![Testes](https://img.shields.io/badge/testes-46%20passing-brightgreen)](./tests)
+[![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
+[![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
+[![Fonte](https://img.shields.io/badge/fonte-BACEN%20SGS-005c9e)](https://api.bcb.gov.br/)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)](./LICENSE)
+
+> **Coleta resiliente de séries financeiras brasileiras.** Um comando, e a Selic, o CDI e o
+> dólar chegam limpos, alinhados no calendário e prontos para o Excel do cliente ou o
+> Parquet do backtest.
+
+---
+
+## O problema
+
+Quem trabalha com dado macro-financeiro brasileiro conhece a rotina: abrir o site do
+BACEN, escolher a série, baixar um CSV, arrumar a vírgula decimal no Excel, corrigir as
+datas que viraram mês/dia, colar numa planilha, repetir para a próxima série — toda
+semana, para sempre. É trabalho manual, silenciosamente sujeito a erro, e não escala.
+
+Automatizar parece trivial até você tentar. As APIs públicas brasileiras têm um
+comportamento que quebra o script ingênuo. **Estes quatro casos não são hipotéticos: foram
+capturados da API do BACEN em produção durante a construção deste projeto**, e cada um
+virou um teste de regressão:
+
+| O que a API faz | O que o script ingênuo faz | O que este projeto faz |
+|---|---|---|
+| Série inexistente responde **HTTP 200 com HTML** | Aceita o lixo como se fosse dado | Valida o **corpo**, não o status; aborta sem retry |
+| Intervalo sem dado responde **HTTP 404** | Trata como erro fatal e morre | Reconhece "sem observações"; resultado vazio é legítimo |
+| Devolve **502 sem motivo** e funciona 1s depois | Perde a série | Retenta com backoff exponencial + jitter |
+| Devolve valor como `"0.055131"` (ponto decimal) | Aplica regra BR e lê **55131,0** | Detecta o formato; a série não se corrompe |
+
+O último é o mais perigoso: não levanta exceção nenhuma. Sua Selic vira 55.131% ao dia e
+o backtest só vai contar a verdade meses depois.
+
+## O valor
+
+- **Zero trabalho manual.** `python main.py --series selic,cdi,usd ...` e acabou.
+- **Não morre.** Timeout explícito, retry com backoff exponencial e jitter, e isolamento
+  por série: uma série que falha não derruba as outras. O processo sai com exit code
+  `0` (tudo certo), `1` (parcial) ou `2` (falha total) — pronto para cron e CI.
+- **Dado correto por construção.** Datas `dd/MM/aaaa` parseadas com formato explícito,
+  decimais tratados pelo formato real da fonte, gaps de fim de semana e feriado
+  preenchidos por `ffill` — **nunca por média**, que fabricaria preço que nunca existiu.
+- **Sai no formato de cada consumidor.** CSV para sistemas, JSON para APIs, Parquet para
+  volume, e **XLSX formatado** (cabeçalho, freeze panes, filtro, data em `dd/mm/aaaa`)
+  para o cliente de negócio que só quer abrir e olhar.
+
+## Arquitetura
+
+Camadas com fronteira rígida e dependência unidirecional. Um `fetcher` nunca escreve
+arquivo; um `processor` nunca toca a rede. Trocar o BACEN pela CVM significa escrever um
+fetcher novo — nada mais muda.
+
+```
+                  ┌──────────────┐
+  CLI (argparse)  │   main.py    │  orquestra, isola falhas, define o exit code
+                  └──────┬───────┘
+       ┌─────────────────┼─────────────────┐
+       ▼                 ▼                 ▼
+┌─────────────┐   ┌─────────────┐   ┌─────────────┐
+│  fetchers/  │   │ processors/ │   │  exporters/ │
+│             │   │             │   │             │
+│ só rede.    │──▶│ só transfor-│──▶│ só escrita. │
+│ retry, time-│   │ mação. parse│   │ csv · json  │
+│ out, valida │   │ BR, tipagem,│   │ parquet·xlsx│
+│ o corpo.    │   │ ffill.      │   │             │
+└─────────────┘   └─────────────┘   └─────────────┘
+       │                                   │
+       ▼                                   ▼
+  data/raw/                          data/processed/
+  (payload bruto,                    (painel tratado,
+   reprocessável                      pronto para uso)
+   offline)
+
+               ┌─────────────────────────────────┐
+   utils/      │ logger · retry+backoff · parsing│  transversal, sem dependências
+               └─────────────────────────────────┘
+```
+
+O payload bruto é preservado em `data/raw/` **antes** de qualquer transformação: todo o
+processamento é reproduzível offline, sem bater na API de novo.
+
+## Instalação
+
+```bash
+git clone https://github.com/<seu-usuario>/quant-br-datalake.git
+cd quant-br-datalake
+
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+pip install -r requirements.txt
+```
+
+## Uso
+
+```bash
+# Selic, CDI e dólar no 1º semestre de 2025, em quatro formatos
+python main.py --series selic,cdi,usd \
+               --inicio 01/01/2025 --fim 30/06/2025 \
+               --formato csv,json,parquet,xlsx
+```
+
+```
+INFO | quant_br    | Pipeline iniciado | 3 série(s): selic_diaria(11), cdi_diario(12), usd_brl(1)
+INFO | bacen_sgs   | SGS 11 (selic_diaria): 122 observações brutas coletadas.
+INFO | bacen_sgs   | SGS 12 (cdi_diario): 122 observações brutas coletadas.
+INFO | bacen_sgs   | SGS 1 (usd_brl): 122 observações brutas coletadas.
+INFO | timeseries  | Série selic_diaria: 122 observações -> 180 dias corridos; 58 gaps
+                     preenchidos com ffill (último valor observado; nunca média).
+INFO | timeseries  | Painel montado: 3 colunas x 180 datas (2025-01-02 a 2025-06-30).
+INFO | writers     | XLSX escrito: data/processed/..._20250101_20250630.xlsx (180 linhas)
+INFO | quant_br    | Pipeline concluído: 4 arquivo(s) em data/processed
+```
+
+O resultado, com o fim de semana já resolvido — sábado e domingo (04 e 05/01) carregam o
+fechamento de sexta, exatamente como o mercado enxerga. E cada série vem acompanhada de
+uma coluna `_is_observed`, que diz se aquela linha é dado publicado ou preenchimento:
+
+| data | usd_brl | usd_brl_is_observed |
+|------------|--------|-------|
+| 2025-01-03 | 6.1563 | true  |
+| 2025-01-04 | 6.1563 | false |
+| 2025-01-05 | 6.1563 | false |
+| 2025-01-06 | 6.1119 | true  |
+
+Isso importa mais do que parece. Uma série mensal reamostrada para diário — o IPCA, por
+exemplo — repete o mesmo print ao longo de todo o mês. Somar a coluna crua daria `6.27`
+onde o valor verdadeiro é `1.47`. Com a flag, o dado certo está a um filtro de distância:
+
+```python
+df.loc[df["ipca_mensal_is_observed"], "ipca_mensal"].sum()   # 1.47, o IPCA real
+```
+
+### Opções
+
+| Flag | Descrição |
+|---|---|
+| `--series` | Apelidos (`selic,cdi,usd,ipca...`) ou códigos SGS diretos (`--series 433,11`) |
+| `--inicio` / `--fim` | Período em `dd/MM/aaaa`. `--fim` é opcional (padrão: hoje) |
+| `--formato` | `csv`, `json`, `parquet`, `xlsx` — combináveis |
+| `--freq-nativa` | Mantém a frequência da fonte (sem `ffill` diário). Ideal para IPCA/IGP-M |
+| `--output-dir` | Destino da exportação (padrão: `data/processed/`) |
+| `--log-level` | `DEBUG` mostra cada URL chamada |
+
+`python main.py --help` lista o catálogo completo de séries.
+
+### Catálogo de séries
+
+Todos os códigos abaixo foram **validados contra a API em produção**:
+
+| Apelido | SGS | Série | Unidade |
+|---|---|---|---|
+| `selic` | 11 | Selic efetiva diária | % a.d. |
+| `selic_meta` | 432 | Meta Selic (Copom) | % a.a. |
+| `selic_252` | 1178 | Selic anualizada base 252 | % a.a. |
+| `cdi` | 12 | CDI efetivo diário | % a.d. |
+| `cdi_252` | 4389 | CDI anualizado base 252 | % a.a. |
+| `usd` | 1 | Câmbio USD/BRL (venda) | BRL |
+| `eur` | 21619 | Câmbio EUR/BRL (venda) | BRL |
+| `ipca` | 433 | IPCA — variação mensal | % a.m. |
+| `igpm` | 189 | IGP-M — variação mensal | % a.m. |
+| `poupanca` | 195 | Rendimento da poupança | % a.m. |
+
+Qualquer outra série do SGS funciona pelo código numérico, mesmo fora do catálogo.
+
+## Decisões de engenharia
+
+**`ffill`, nunca média.** Um gap na série não é dado perdido — é o mercado fechado. A
+leitura correta é "o último valor observado continua valendo até o próximo pregão", que é
+*last observation carried forward*. Preencher com média inventa um valor que nunca existiu;
+`bfill` seria pior, trazendo informação do futuro para o passado (look-ahead bias) e
+inflando artificialmente qualquer backtest.
+
+**Retry só no que é transitório.** 5xx, 429 e timeout retentam. Um 404 ou 400 aborta na
+primeira tentativa: erro determinístico não melhora com repetição, só queima cota. O
+backoff usa *full jitter* — sem ele, dez séries coletadas em paralelo retentam no mesmo
+instante e batem de novo no rate limit que as derrubou.
+
+**Ausência não é zero.** Um valor faltante vira `NaN`, jamais `0.0`. Zero é um valor de
+mercado legítimo (variação nula de índice) e confundir os dois corrompe a série em silêncio.
+
+## Desenvolvimento
+
+```bash
+pip install -e ".[dev]"
+
+pytest -q          # 46 testes; nenhum bate na rede real
+ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
+black .
+mypy src config
+```
+
+As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
+
+## Roadmap
+
+- [x] BACEN SGS — fatia vertical completa
+- [ ] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
+- [ ] CVM — informes diários de fundos
+- [ ] B3 — cotações históricas
+- [ ] Cache incremental (só baixar o delta desde a última coleta)
+
+## Licença
+
+MIT.

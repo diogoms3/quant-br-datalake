@@ -1,0 +1,98 @@
+[project]
+name = "quant-br-datalake"
+version = "0.1.0"
+description = "Data lake e motor de ETL resiliente para séries financeiras brasileiras (BACEN, CVM, ANBIMA, B3)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Diogo Melecardi Sampaio" }]
+keywords = ["quant", "finance", "brazil", "bacen", "sgs", "etl", "datalake"]
+
+dependencies = [
+    "pandas>=2.2",
+    "requests>=2.32",
+    "pyarrow>=16.0",      # engine Parquet
+    "openpyxl>=3.1",      # writer XLSX formatado
+    "XlsxWriter>=3.2",    # formatação avançada de planilha para cliente
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "responses>=0.25",    # mock de HTTP: fetchers nunca batem na rede real em teste
+    "ruff>=0.5",
+    "black>=24.0",
+    "mypy>=1.10",
+    "pandas-stubs",
+    "types-requests",
+]
+
+[project.scripts]
+quant-br = "main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src", "config"]
+
+# ---------------------------------------------------------------------------
+# Formatação e lint
+# ---------------------------------------------------------------------------
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle (PEP 8)
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "ANN",      # type hints obrigatórios (regra do CLAUDE.md)
+    "D",        # docstrings estilo Google
+    "T20",      # flake8-print: proíbe print() em produção
+    "BLE",      # blind except: capturar Exception exige justificativa explícita
+    "S",        # bandit: segurança (nenhum segredo, nenhum eval)
+    "PL",       # pylint
+    "RUF",
+]
+ignore = [
+    "D203",     # conflita com D211
+    "D213",     # conflita com D212
+    "ANN401",   # Any explícito é permitido quando justificado
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Testes: `assert` é o idioma do pytest (S101) e argumentos de fixture/parametrize não
+# carregam anotação (ANN001/ANN201). Acessar membro privado sob teste é legítimo (SLF001).
+"tests/*" = ["D103", "ANN001", "ANN201", "S101", "SLF001", "PLR2004"]
+"notebooks/*" = ["T20", "D"]
+
+# ---------------------------------------------------------------------------
+# Tipagem
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# Testes
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --strict-markers"

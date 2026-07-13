@@ -1,0 +1,44 @@
+# --- Dados (nunca versionar payload de mercado) ---
+# `data/**` em vez de `data/`: o Git não reinclui arquivo dentro de diretório ignorado,
+# então os .gitkeep sumiriam e o clone viria sem a estrutura de pastas.
+data/**
+!data/raw/
+!data/processed/
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# --- Entregáveis locais ---
+*.xlsx
+*.xls
+*.parquet
+
+# --- Segredos ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# --- Ferramentas ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Notebooks ---
+.ipynb_checkpoints/
+
+# --- IDE / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

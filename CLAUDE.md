@@ -1,0 +1,119 @@
+# CLAUDE.md — quant-br-datalake
+
+Contrato permanente do projeto. Estas regras valem para **toda sessão futura** e não são
+negociáveis. Em caso de conflito entre uma instrução pontual e este documento, pergunte
+antes de violar uma regra daqui.
+
+## 1. Contexto e propósito
+
+Data lake / motor de ETL para séries financeiras brasileiras (BACEN, CVM, ANBIMA, B3).
+Dois objetivos simultâneos:
+
+1. **Produto**: resolver automação de coleta de séries para clientes reais.
+2. **Vitrine**: repositório público — o código é lido por terceiros. Qualidade de leitura
+   importa tanto quanto corretude.
+
+## 2. Stack e estilo
+
+- **Python 3.11+**. Use recursos modernos (`X | None`, `match`, `dataclasses`).
+- **PEP 8 estrito**. Linha máx. 100 chars. Formatação via `black`, lint via `ruff`.
+- **Type hinting obrigatório em toda função** — parâmetros e retorno, sem exceção.
+  Módulos públicos devem passar em `mypy` sem `Any` implícito.
+- **Docstrings estilo Google** em todo módulo, classe e função pública:
+  `Args:`, `Returns:`, `Raises:`.
+- Nomes de funções/variáveis em inglês; docstrings e comentários podem ser em PT-BR.
+
+## 3. Realidade do dado brasileiro (a fonte de quase todo bug)
+
+O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
+
+- **Decimal com vírgula** (`"1.234,56"`) e milhar com ponto. Nunca use `float()` direto
+  numa string vinda de API/CSV brasileiro — passe pelo parser do projeto.
+- **Datas `dd/MM/aaaa`**. Nunca deixe o pandas inferir formato (`dayfirst` implícito é
+  fonte de silent bug: 03/04 vira 4 de março). Sempre `format="%d/%m/%Y"` explícito.
+- **Feriados**: o calendário BR (ANBIMA) não é o `BDay` do pandas. Feriado ≠ fim de semana
+  e move-se por ano.
+- **APIs instáveis**: BACEN/CVM caem, retornam 200 com corpo vazio, ou devolvem HTML de
+  erro com `Content-Type: application/json`. Trate o conteúdo, não só o status code.
+- **Séries podem não existir** ou vir vazias para o intervalo pedido. Isso é um caso
+  esperado, não uma exceção fatal.
+
+## 4. Rede — regra dura
+
+**TODA chamada de rede** obrigatoriamente tem:
+
+- `timeout` explícito (nunca `requests.get(url)` sem timeout — trava o pipeline p/ sempre).
+- **retry com backoff exponencial** via o decorator de `src/utils/retry.py`.
+- Jitter no backoff, para não sincronizar retentativas de múltiplas séries.
+- Retry **apenas** em falhas transitórias (timeout, conexão, 5xx, 429).
+  **Nunca** retentar 4xx determinístico (404 = série inexistente; retentar é desperdício).
+
+Uma falha de rede numa série **não pode** derrubar o pipeline inteiro. Isole por série,
+logue o erro e siga; ao final, reporte o que falhou.
+
+## 5. Séries temporais — regra dura
+
+- **NUNCA preencher faltantes com média, mediana, zero ou interpolação.** Isso inventa
+  dado que não existiu e contamina backtest com viés (look-ahead / suavização artificial).
+- O gap de fim de semana/feriado significa "o mercado estava fechado, o último valor
+  observado continua valendo". A operação correta é **`.ffill()`** (last observation
+  carried forward), após reamostrar para frequência diária.
+- **Nunca `.bfill()`**: propagaria valor do futuro para o passado = look-ahead bias.
+- Essa escolha deve estar **documentada no código**, na docstring da função que a aplica.
+- **Todo dado preenchido deve ser rastreável.** Ao reamostrar, emita a coluna booleana
+  `<serie>_is_observed`: `True` = a fonte publicou aquele valor naquela data; `False` = a
+  linha veio do `ffill`. Sem essa marca, quem consome o Parquet não distingue observação de
+  replicação, e uma soma ingênua sobre série mensal reamostrada conta o mesmo print 30x.
+- Preserve a série bruta em `data/raw/` antes de qualquer transformação. Todo processamento
+  é reproduzível a partir do raw.
+
+## 6. Logging
+
+- Módulo `logging` da stdlib, via `src/utils/logger.py`. **`print()` é proibido** em
+  código de produção (aceitável apenas em `notebooks/`).
+- Logs estruturados e acionáveis: incluam **qual série, qual intervalo, qual tentativa**.
+  `logger.error("falhou")` é inútil.
+- Níveis: `DEBUG` (payload/URL), `INFO` (progresso do pipeline), `WARNING` (degradação
+  recuperada: retry, série vazia), `ERROR` (falha que perde dado).
+- Bibliotecas nunca configuram o root logger; só `main.py` chama `setup_logging()`.
+
+## 7. Exportação
+
+Todo dataset tratado deve poder sair em 4 formatos, em `data/processed/`:
+
+| Formato   | Destino                | Regra                                          |
+|-----------|------------------------|------------------------------------------------|
+| `csv`     | sistemas / integração  | UTF-8 com BOM (`utf-8-sig`) p/ abrir no Excel BR |
+| `json`    | APIs / front           | datas em ISO-8601, `orient="records"`          |
+| `parquet` | volume / analytics     | compressão snappy, tipagem preservada          |
+| `xlsx`    | **cliente de negócio** | formatado: cabeçalho, freeze panes, largura, data e número em formato BR |
+
+O `.xlsx` é entregável de cliente — feio não serve.
+
+## 8. Arquitetura
+
+Nada de script gigante. Camadas com fronteira clara e dependência unidirecional:
+
+```
+config/     -> constantes, códigos de séries, paths. Sem lógica.
+src/fetchers/    -> só fala com a rede. Devolve dado BRUTO. Não limpa, não tipa.
+src/processors/  -> só transforma. Recebe bruto, devolve DataFrame tratado. Sem I/O de rede.
+src/exporters/   -> só escreve. Recebe DataFrame tratado. Não transforma.
+src/utils/       -> logger, retry, helpers de data BR. Sem dependência das camadas acima.
+main.py          -> orquestra via CLI (argparse). Única camada que conhece todas as outras.
+```
+
+Regra: um `fetcher` nunca importa um `exporter`. Um `processor` nunca faz `requests.get`.
+Se você precisar violar isso, a abstração está errada — pare e repense.
+
+## 9. Testes
+
+- `pytest`. Testes de `fetchers` **nunca** batem na rede real: mocke a resposta HTTP.
+- Todo parser de dado BR (data, decimal) precisa de teste com o caso patológico real
+  (`"1.234,56"`, `"31/12/2024"`, valor vazio, `null`).
+- Todo bug corrigido vira um teste de regressão.
+
+## 10. Git / higiene
+
+- `data/`, `.venv/`, `__pycache__/`, `*.xlsx` locais e `.env` **nunca** entram no repo.
+- Segredos só via variável de ambiente / `.env`. Nenhuma credencial hardcoded, jamais.
