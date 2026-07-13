@@ -18,7 +18,10 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
+import pandas as pd
+
 from config.settings import (
+    DAILY_RATE_UNIT,
     PROCESSED_DIR,
     RAW_DIR,
     SGS_SERIES,
@@ -27,6 +30,7 @@ from config.settings import (
 )
 from src.exporters.writers import SUPPORTED_FORMATS, export
 from src.fetchers.bacen_sgs import RawRecord, fetch_many
+from src.processors.rates import NonBusinessDayError, accumulate
 from src.processors.timeseries import merge_series, process_series
 from src.utils.br_parsing import BR_DATE_FORMAT, parse_br_date
 from src.utils.logger import get_logger, setup_logging
@@ -107,6 +111,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "frequência da fonte (útil para IPCA/IGP-M como série mensal).",
     )
     parser.add_argument(
+        "--acumular",
+        action="store_true",
+        help="Capitaliza as taxas diárias (Selic, CDI) sobre os dias úteis do período e "
+        "acrescenta as colunas de fator acumulado e índice base 100. Exige --calendario util: "
+        "compor taxa diária sobre fim de semana inventa retorno.",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         default=PROCESSED_DIR,
@@ -179,6 +190,34 @@ def _persist_raw(payloads: dict[str, list[RawRecord]], start: date, end: date) -
     logger.info("Payload bruto preservado em %s", RAW_DIR)
 
 
+def _accumulate_if_rate(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
+    """Capitaliza a série, se ela for uma taxa diária. Caso contrário, devolve inalterada.
+
+    Só faz sentido compor o que é taxa efetiva ao dia (Selic, CDI). Capitalizar o câmbio
+    (que é preço, não taxa) ou o IPCA (que é variação mensal) produziria número sem
+    significado — o catálogo em `config/settings.py` diz qual é qual pela unidade.
+
+    Args:
+        frame: Série já processada, indexada por data.
+        spec: Metadado da série.
+
+    Returns:
+        `DataFrame` com as colunas de acumulado, ou o original se a série não for uma
+        taxa diária ou se a capitalização não for possível.
+    """
+    if spec.unit != DAILY_RATE_UNIT:
+        logger.info(
+            "Série %s (%s) não é taxa diária: --acumular não se aplica.", spec.name, spec.unit
+        )
+        return frame
+
+    try:
+        return accumulate(frame, spec)
+    except (NonBusinessDayError, ValueError) as exc:
+        logger.error("Série %s: capitalização não realizada. %s", spec.name, exc)
+        return frame
+
+
 def _default_basename(specs: list[SeriesSpec], start: date, end: date) -> str:
     """Deriva o nome-base dos arquivos de saída.
 
@@ -249,7 +288,10 @@ def run(args: argparse.Namespace) -> int:
         records = payloads.get(spec.name)
         if not records:
             continue
-        frames.append(process_series(records, spec, calendar=args.calendario))
+        frame = process_series(records, spec, calendar=args.calendario)
+        if args.acumular:
+            frame = _accumulate_if_rate(frame, spec)
+        frames.append(frame)
         exported_specs.append(spec)
 
     panel = merge_series(frames)

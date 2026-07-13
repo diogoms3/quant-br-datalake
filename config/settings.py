@@ -31,6 +31,11 @@ ANBIMA_HOLIDAYS_FILE: Final[Path] = CALENDAR_DIR / "feriados_anbima.xlsx"
 #: Base de dias úteis por ano: a convenção brasileira para anualizar taxas diárias.
 BUSINESS_DAYS_PER_YEAR: Final[int] = 252
 
+#: Unidade que marca uma série como taxa efetiva ao dia (Selic, CDI) — a única espécie que
+#: faz sentido capitalizar. Câmbio é preço; IPCA é variação mensal. Compor qualquer um dos
+#: dois produziria um número sem significado.
+DAILY_RATE_UNIT: Final[str] = "% a.d."
+
 # ---------------------------------------------------------------------------
 # Rede (CLAUDE.md §4: timeout e retry não são opcionais)
 # ---------------------------------------------------------------------------

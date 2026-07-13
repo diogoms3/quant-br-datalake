@@ -1,7 +1,7 @@
 # quant-br-datalake
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-79%20passing-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-87%20passing-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
 [![Fonte](https://img.shields.io/badge/fonte-BACEN%20SGS-005c9e)](https://api.bcb.gov.br/)
@@ -38,6 +38,8 @@ o backtest só vai contar a verdade meses depois.
 ## O valor
 
 - **Zero trabalho manual.** `python main.py --series selic,cdi,usd ...` e acabou.
+- **Responde a pergunta do cliente.** Não entrega só a série: capitaliza Selic e CDI em
+  base 252 e diz quanto rendeu no período — recusando-se a compor sobre fim de semana.
 - **Não morre.** Timeout explícito, retry com backoff exponencial e jitter, e isolamento
   por série: uma série que falha não derruba as outras. O processo sai com exit code
   `0` (tudo certo), `1` (parcial) ou `2` (falha total) — pronto para cron e CI.
@@ -66,8 +68,8 @@ fetcher novo — nada mais muda.
 │             │   │             │   │             │
 │ só rede.    │──▶│ só transfor-│──▶│ só escrita. │
 │ retry, time-│   │ mação. parse│   │ csv · json  │
-│ out, valida │   │ BR, tipagem,│   │ parquet·xlsx│
-│ o corpo.    │   │ ffill.      │   │             │
+│ out, valida │   │ BR, ffill,   │   │ parquet·xlsx│
+│ o corpo.    │   │ base 252.   │   │             │
 └─────────────┘   └─────────────┘   └─────────────┘
        │                                   │
        ▼                                   ▼
@@ -76,9 +78,9 @@ fetcher novo — nada mais muda.
    reprocessável                      pronto para uso)
    offline)
 
-               ┌─────────────────────────────────┐
-   utils/      │ logger · retry+backoff · parsing│  transversal, sem dependências
-               └─────────────────────────────────┘
+          ┌────────────────────────────────────────────────┐
+ utils/   │ logger · retry+backoff · parsing BR · calendário│  transversal
+          └────────────────────────────────────────────────┘
 ```
 
 O payload bruto é preservado em `data/raw/` **antes** de qualquer transformação: todo o
@@ -140,6 +142,39 @@ onde o valor verdadeiro é `1.47`. Com a flag, o dado certo está a um filtro de
 df.loc[df["ipca_mensal_is_observed"], "ipca_mensal"].sum()   # 1.47, o IPCA real
 ```
 
+### Da série ao número que o cliente pediu
+
+Ninguém liga para a coluna do CDI. A pergunta é *"quanto rendeu?"*. Com `--acumular`, o
+pipeline capitaliza a taxa diária sobre os dias úteis do período — em base 252, a convenção
+brasileira — e devolve o fator acumulado e o índice base 100:
+
+```bash
+python main.py --series cdi --inicio 01/01/2025 --fim 30/06/2025 --formato xlsx --acumular
+```
+
+```
+INFO | rates | Série cdi_diario: acumulado de 122 dias úteis = 6.4194% (fator 1.06419407).
+```
+
+| data | cdi_diario | cdi_diario_fator_acum | cdi_diario_indice_100 |
+|------------|----------|----------|-----------|
+| 2025-06-30 | 0.055131 | 1.064194 | **106.42** |
+
+R$ 100 aplicados a 100% do CDI viraram R$ 106,42 no semestre.
+
+Taxa diária **compõe, não soma**: 1% ao dia por dois dias é 2,01%, não 2%. E compõe sobre
+**dias úteis**: se a série vier em calendário corrido, o fim de semana carrega a taxa de
+sexta replicada pelo `ffill`, e o produto passa a incluir fatores de dias em que não houve
+pregão. No exemplo de 4 a 7 de julho, isso levaria 2,01% a 4,06% — o dobro, do nada. Por
+isso a capitalização **valida o índice contra o calendário da ANBIMA e se recusa a rodar**
+sobre dias não-úteis, em vez de devolver um número bonito e errado.
+
+Uma honestidade sobre precisão: o SGS publica a taxa diária arredondada em 6 casas, e esse
+arredondamento se acumula. Nosso CDI composto do 1S25 dá 6,4194%, contra 6,4254% da série
+de CDI acumulado que o próprio BACEN publica — 0,006 p.p., exatamente a ordem de grandeza
+do arredondamento sobre 122 dias. Para valor contratual, use a série oficial acumulada;
+para análise, a composição diária é fiel.
+
 ### Opções
 
 | Flag | Descrição |
@@ -148,6 +183,7 @@ df.loc[df["ipca_mensal_is_observed"], "ipca_mensal"].sum()   # 1.47, o IPCA real
 | `--inicio` / `--fim` | Período em `dd/MM/aaaa`. `--fim` é opcional (padrão: hoje) |
 | `--formato` | `csv`, `json`, `parquet`, `xlsx` — combináveis |
 | `--calendario` | `util` (padrão): dias úteis da ANBIMA. `corrido`: inclui fim de semana e feriado. `nativo`: sem reamostragem, ideal para IPCA/IGP-M |
+| `--acumular` | Capitaliza as taxas diárias (Selic, CDI) em base 252 e acrescenta fator acumulado e índice base 100 |
 | `--output-dir` | Destino da exportação (padrão: `data/processed/`) |
 | `--log-level` | `DEBUG` mostra cada URL chamada |
 
@@ -209,7 +245,7 @@ mercado legítimo (variação nula de índice) e confundir os dois corrompe a s�
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 79 testes; nenhum bate na rede real
+pytest -q          # 87 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy src config
@@ -223,6 +259,7 @@ As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
 - [x] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
 - [ ] CVM — informes diários de fundos
 - [ ] B3 — cotações históricas
+- [x] Capitalização em base 252 (fator acumulado, índice base 100)
 - [ ] Cache incremental (só baixar o delta desde a última coleta)
 
 ## Licença

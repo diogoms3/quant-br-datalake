@@ -40,6 +40,12 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
   "não é feriado": contagem errada de dias úteis é um bug sem sintoma visível.
 - **Base 252**: CDI e Selic são anualizados sobre **dias úteis**, não dias corridos. O
   calendário de saída padrão das séries é o de dia útil, por isso.
+- **Taxa diária compõe, não soma.** O acumulado é `∏(1 + taxa/100)` sobre dias úteis, nunca
+  a soma das taxas. E jamais capitalize sobre calendário corrido: o fim de semana carrega
+  valor replicado por `ffill`, e compor esses fatores inventa retorno que nunca existiu.
+  `src/processors/rates.py` valida o índice e se recusa a rodar sobre dia não-útil.
+- Só faz sentido capitalizar o que é **taxa** (`% a.d.`). Câmbio é preço; IPCA é variação
+  mensal. Compor qualquer um dos dois produz número sem significado.
 - **APIs instáveis**: BACEN/CVM caem, retornam 200 com corpo vazio, ou devolvem HTML de
   erro com `Content-Type: application/json`. Trate o conteúdo, não só o status code.
 - **Séries podem não existir** ou vir vazias para o intervalo pedido. Isso é um caso
