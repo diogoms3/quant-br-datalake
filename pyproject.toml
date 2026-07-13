@@ -35,8 +35,16 @@ quant-br = "main:main"
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["src", "config"]
+# `find` (e não uma lista literal): declarar apenas ["src", "config"] deixaria de fora os
+# subpacotes — src.fetchers, src.processors, src.exporters, src.utils — e o pacote instalado
+# quebraria no primeiro import.
+[tool.setuptools.packages.find]
+include = ["src*", "config*"]
+
+# A planilha de feriados precisa viajar dentro do wheel: sem ela, todo cálculo de dia útil
+# falha num ambiente instalado, onde não existe a árvore do repositório.
+[tool.setuptools.package-data]
+config = ["calendars/*.xlsx"]
 
 # ---------------------------------------------------------------------------
 # Formatação e lint

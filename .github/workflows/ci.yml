@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Cancela execuções antigas do mesmo branch: só o último commit importa.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, tipos e testes (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instala Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instala dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pandas-stubs types-requests
+
+      - name: Formatação (black)
+        run: black --check --diff .
+
+      - name: Lint (ruff)
+        run: ruff check --output-format=github .
+
+      - name: Tipos (mypy --strict)
+        run: mypy src config main.py
+
+      # Nenhum teste bate na rede real (CLAUDE.md §9): a suíte roda offline, e é
+      # justamente por isso que ela pode rodar aqui de forma determinística.
+      - name: Testes (pytest)
+        run: pytest -q --cov=src --cov=config --cov-report=term-missing
+
+  package:
+    name: Pacote instalável
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Guarda contra uma regressão real: uma configuração errada de `packages` já deixou
+      # os subpacotes de fora do wheel, e a planilha de feriados fora do pacote. O import
+      # tem de funcionar de um diretório que não seja o do repositório.
+      - name: Instala o pacote e importa fora da árvore do repo
+        run: |
+          pip install .
+          cd /tmp
+          python -c "
+          from datetime import date
+          import src.fetchers.bacen_sgs, src.processors.rates, src.exporters.writers
+          from src.utils.calendar_br import is_business_day, load_holidays
+          assert len(load_holidays()) > 1000, 'planilha da ANBIMA não veio no pacote'
+          assert not is_business_day(date(2025, 4, 18)), 'calendário quebrado no pacote'
+          print('pacote instalável: OK')
+          "

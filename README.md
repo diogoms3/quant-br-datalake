@@ -1,7 +1,9 @@
 # quant-br-datalake
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-87%20passing-brightgreen)](./tests)
+[![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![Testes](https://img.shields.io/badge/testes-96%20passing-brightgreen)](./tests)
+[![Cobertura](https://img.shields.io/badge/cobertura-91%25-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
 [![Fonte](https://img.shields.io/badge/fonte-BACEN%20SGS-005c9e)](https://api.bcb.gov.br/)
@@ -68,7 +70,7 @@ fetcher novo — nada mais muda.
 │             │   │             │   │             │
 │ só rede.    │──▶│ só transfor-│──▶│ só escrita. │
 │ retry, time-│   │ mação. parse│   │ csv · json  │
-│ out, valida │   │ BR, ffill,   │   │ parquet·xlsx│
+│ out, valida │   │ BR, ffill,  │   │ parquet·xlsx│
 │ o corpo.    │   │ base 252.   │   │             │
 └─────────────┘   └─────────────┘   └─────────────┘
        │                                   │
@@ -242,10 +244,14 @@ mercado legítimo (variação nula de índice) e confundir os dois corrompe a s�
 
 ## Desenvolvimento
 
+Todo push roda no CI (GitHub Actions) a mesma bateria abaixo, em Python 3.11, 3.12 e 3.13,
+mais uma verificação de que o pacote instalado importa fora da árvore do repositório — com
+a planilha de feriados embutida no wheel.
+
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 87 testes; nenhum bate na rede real
+pytest -q          # 96 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy src config
