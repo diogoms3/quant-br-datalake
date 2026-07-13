@@ -1,7 +1,7 @@
 # quant-br-datalake
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-46%20passing-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-79%20passing-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
 [![Fonte](https://img.shields.io/badge/fonte-BACEN%20SGS-005c9e)](https://api.bcb.gov.br/)
@@ -42,8 +42,9 @@ o backtest só vai contar a verdade meses depois.
   por série: uma série que falha não derruba as outras. O processo sai com exit code
   `0` (tudo certo), `1` (parcial) ou `2` (falha total) — pronto para cron e CI.
 - **Dado correto por construção.** Datas `dd/MM/aaaa` parseadas com formato explícito,
-  decimais tratados pelo formato real da fonte, gaps de fim de semana e feriado
-  preenchidos por `ffill` — **nunca por média**, que fabricaria preço que nunca existiu.
+  decimais tratados pelo formato real da fonte, e séries reamostradas sobre os **dias úteis
+  reais da ANBIMA** — feriado móvel incluído. Gaps preenchidos por `ffill`, **nunca por
+  média**, que fabricaria preço que nunca existiu.
 - **Sai no formato de cada consumidor.** CSV para sistemas, JSON para APIs, Parquet para
   volume, e **XLSX formatado** (cabeçalho, freeze panes, filtro, data em `dd/mm/aaaa`)
   para o cliente de negócio que só quer abrir e olhar.
@@ -105,27 +106,31 @@ python main.py --series selic,cdi,usd \
 ```
 
 ```
-INFO | quant_br    | Pipeline iniciado | 3 série(s): selic_diaria(11), cdi_diario(12), usd_brl(1)
+INFO | quant_br    | Pipeline iniciado | 3 série(s): selic_diaria(11), cdi_diario(12),
+                     usd_brl(1) | calendário: util | formatos: csv, json, parquet, xlsx
 INFO | bacen_sgs   | SGS 11 (selic_diaria): 122 observações brutas coletadas.
 INFO | bacen_sgs   | SGS 12 (cdi_diario): 122 observações brutas coletadas.
 INFO | bacen_sgs   | SGS 1 (usd_brl): 122 observações brutas coletadas.
-INFO | timeseries  | Série selic_diaria: 122 observações -> 180 dias corridos; 58 gaps
-                     preenchidos com ffill (último valor observado; nunca média).
-INFO | timeseries  | Painel montado: 3 colunas x 180 datas (2025-01-02 a 2025-06-30).
-INFO | writers     | XLSX escrito: data/processed/..._20250101_20250630.xlsx (180 linhas)
+INFO | timeseries  | Série selic_diaria: 122 observações -> 122 dias (calendário útil);
+                     0 gaps preenchidos com ffill. Coluna selic_diaria_is_observed marca
+                     o que é observação real.
+INFO | timeseries  | Painel montado: 6 colunas x 122 datas (2025-01-02 a 2025-06-30).
+INFO | writers     | XLSX escrito: data/processed/..._20250101_20250630.xlsx (122 linhas)
 INFO | quant_br    | Pipeline concluído: 4 arquivo(s) em data/processed
 ```
 
-O resultado, com o fim de semana já resolvido — sábado e domingo (04 e 05/01) carregam o
-fechamento de sexta, exatamente como o mercado enxerga. E cada série vem acompanhada de
-uma coluna `_is_observed`, que diz se aquela linha é dado publicado ou preenchimento:
+Repare no `0 gaps`: no calendário de dias úteis da ANBIMA, as 122 observações do semestre
+caem exatamente nos 122 dias em que houve pregão. Nenhuma linha precisou ser inventada —
+que é como uma série financeira brasileira deveria ser.
+
+Cada série vem acompanhada de uma coluna `_is_observed`, que diz se aquela linha é dado
+publicado pela fonte ou preenchimento por `ffill`:
 
 | data | usd_brl | usd_brl_is_observed |
 |------------|--------|-------|
-| 2025-01-03 | 6.1563 | true  |
-| 2025-01-04 | 6.1563 | false |
-| 2025-01-05 | 6.1563 | false |
-| 2025-01-06 | 6.1119 | true  |
+| 2025-01-02 | 6.2086 | true |
+| 2025-01-03 | 6.1563 | true |
+| 2025-01-06 | 6.1119 | true |
 
 Isso importa mais do que parece. Uma série mensal reamostrada para diário — o IPCA, por
 exemplo — repete o mesmo print ao longo de todo o mês. Somar a coluna crua daria `6.27`
@@ -142,7 +147,7 @@ df.loc[df["ipca_mensal_is_observed"], "ipca_mensal"].sum()   # 1.47, o IPCA real
 | `--series` | Apelidos (`selic,cdi,usd,ipca...`) ou códigos SGS diretos (`--series 433,11`) |
 | `--inicio` / `--fim` | Período em `dd/MM/aaaa`. `--fim` é opcional (padrão: hoje) |
 | `--formato` | `csv`, `json`, `parquet`, `xlsx` — combináveis |
-| `--freq-nativa` | Mantém a frequência da fonte (sem `ffill` diário). Ideal para IPCA/IGP-M |
+| `--calendario` | `util` (padrão): dias úteis da ANBIMA. `corrido`: inclui fim de semana e feriado. `nativo`: sem reamostragem, ideal para IPCA/IGP-M |
 | `--output-dir` | Destino da exportação (padrão: `data/processed/`) |
 | `--log-level` | `DEBUG` mostra cada URL chamada |
 
@@ -175,6 +180,22 @@ leitura correta é "o último valor observado continua valendo até o próximo p
 `bfill` seria pior, trazendo informação do futuro para o passado (look-ahead bias) e
 inflando artificialmente qualquer backtest.
 
+**Dia útil de verdade, não `BDay`.** O `BDay` do pandas conhece apenas fim de semana. O
+calendário bancário brasileiro tem ~13 feriados nacionais por ano, e vários deles são
+móveis — Carnaval, Sexta-feira Santa e Corpus Christi seguem a Páscoa e mudam de data todo
+ano. O projeto carrega a lista oficial da ANBIMA (`config/calendars/`, 2001–2099) e
+reamostra as séries sobre os dias úteis reais.
+
+A diferença aparece na primeira semana santa que você encontrar. Entre 14 e 25/04/2025, o
+BACEN publicou **8 observações — exatamente os 8 dias úteis**. No calendário corrido, essas
+8 viram 12 linhas, e 4 delas são replicação pura: Sexta-feira Santa, sábado, domingo e
+Tiradentes. Capitalizar um CDI diário sobre essas 12 linhas produz um retorno que nunca
+existiu. É por isso que a convenção brasileira é base 252, e 252 é a contagem de dias
+**úteis** — não uma constante mágica: 2025 tem 252, mas 2024 teve 253 e 2026 terá 249.
+
+Fora da cobertura do calendário, a API levanta erro em vez de assumir "não é feriado".
+Contagem errada de dias úteis é um bug que não deixa rastro.
+
 **Retry só no que é transitório.** 5xx, 429 e timeout retentam. Um 404 ou 400 aborta na
 primeira tentativa: erro determinístico não melhora com repetição, só queima cota. O
 backoff usa *full jitter* — sem ele, dez séries coletadas em paralelo retentam no mesmo
@@ -188,7 +209,7 @@ mercado legítimo (variação nula de índice) e confundir os dois corrompe a s�
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 46 testes; nenhum bate na rede real
+pytest -q          # 79 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
 mypy src config
@@ -199,7 +220,7 @@ As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).
 ## Roadmap
 
 - [x] BACEN SGS — fatia vertical completa
-- [ ] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
+- [x] Calendário de feriados ANBIMA (dias úteis reais, não `BDay` genérico)
 - [ ] CVM — informes diários de fundos
 - [ ] B3 — cotações históricas
 - [ ] Cache incremental (só baixar o delta desde a última coleta)

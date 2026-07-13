@@ -32,7 +32,14 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
 - **Datas `dd/MM/aaaa`**. Nunca deixe o pandas inferir formato (`dayfirst` implícito é
   fonte de silent bug: 03/04 vira 4 de março). Sempre `format="%d/%m/%Y"` explícito.
 - **Feriados**: o calendário BR (ANBIMA) não é o `BDay` do pandas. Feriado ≠ fim de semana
-  e move-se por ano.
+  e move-se por ano (Carnaval, Sexta-feira Santa e Corpus Christi seguem a Páscoa).
+  **Nunca use `BDay`, `bdate_range` ou `freq="B"`** — eles só conhecem fim de semana e
+  tratariam a Sexta-feira Santa como dia útil. Todo cálculo de dia útil passa por
+  `src/utils/calendar_br.py`, que lê a lista oficial versionada em `config/calendars/`.
+  Fora da cobertura da planilha (2001–2099), a API **levanta erro** em vez de assumir
+  "não é feriado": contagem errada de dias úteis é um bug sem sintoma visível.
+- **Base 252**: CDI e Selic são anualizados sobre **dias úteis**, não dias corridos. O
+  calendário de saída padrão das séries é o de dia útil, por isso.
 - **APIs instáveis**: BACEN/CVM caem, retornam 200 com corpo vazio, ou devolvem HTML de
   erro com `Content-Type: application/json`. Trate o conteúdo, não só o status code.
 - **Séries podem não existir** ou vir vazias para o intervalo pedido. Isso é um caso

@@ -3,18 +3,28 @@
 Camada pura (CLAUDE.md §8): recebe dado bruto, devolve `DataFrame` tratado. Sem rede,
 sem I/O de disco.
 
-Pipeline: parse de data BR -> parse de valor -> índice temporal -> reamostragem diária
--> `ffill`.
+Pipeline: parse de data BR -> parse de valor -> índice temporal -> reamostragem -> `ffill`.
+
+Há três calendários de saída, e a escolha não é cosmética:
+
+    "util"    (padrão) reindexa nos **dias úteis** da ANBIMA. É o calendário em que a
+              série de fato existe: não há pregão em sábado, domingo nem feriado, e é o
+              denominador correto para qualquer taxa em base 252 (CDI, Selic).
+    "corrido" reindexa em dia de calendário, inclusive fim de semana e feriado. Útil para
+              casar com séries estrangeiras, que têm outro calendário.
+    "nativo"  não reamostra: mantém a frequência publicada pela fonte.
 """
 
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 import pandas as pd
 
 from config.settings import SeriesSpec
 from src.utils.br_parsing import BR_DATE_FORMAT, parse_numeric
+from src.utils.calendar_br import business_day_index
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -28,6 +38,9 @@ _VALUE_FIELD = "valor"
 #: (`False`). Sem ela, o consumidor do Parquet não distingue dado publicado de dado
 #: replicado — e somaria o mesmo print mensal trinta vezes.
 OBSERVED_SUFFIX = "_is_observed"
+
+#: Calendários de saída suportados. Ver docstring do módulo.
+CalendarMode = Literal["util", "corrido", "nativo"]
 
 
 def to_dataframe(records: list[dict[str, object]], spec: SeriesSpec) -> pd.DataFrame:
@@ -132,10 +145,67 @@ def resample_daily(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
     if frame.empty:
         return frame
 
+    target = pd.date_range(frame.index.min(), frame.index.max(), freq="D", name=_DATE_FIELD)
+    return _reindex_and_ffill(frame, spec, target, calendar="corrido")
+
+
+def resample_business_daily(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
+    """Reamostra para **dias úteis** da ANBIMA e preenche gaps com `ffill`.
+
+    É o calendário em que uma série financeira brasileira de fato existe. Reamostrar em dia
+    corrido cria linhas de sábado, domingo e feriado — datas em que não houve pregão algum
+    e cujo valor é, por construção, uma repetição. Pior: uma taxa diária de CDI replicada no
+    fim de semana e depois capitalizada como se fossem 365 dias produz um retorno que nunca
+    existiu. A convenção brasileira é base 252, e 252 é a contagem de **dias úteis**.
+
+    Feriados móveis (Carnaval, Sexta-feira Santa, Corpus Christi) mudam de data todo ano e
+    não são deriváveis de uma regra simples — vêm da lista oficial da ANBIMA. É por isso que
+    o `BDay` do pandas, que só conhece fim de semana, não serve aqui.
+
+    O `ffill` continua valendo para os buracos que sobram: um dia útil em que a fonte não
+    publicou (feriado estadual, falha de divulgação) carrega o último valor observado —
+    nunca uma média, nunca `bfill`. Ver `resample_daily` para o racional completo.
+
+    Args:
+        frame: `DataFrame` indexado por data, saído de `to_dataframe`.
+        spec: Metadado da série, usado nos logs.
+
+    Returns:
+        `DataFrame` reindexado nos dias úteis do intervalo, com `ffill` nos gaps e a coluna
+        `<serie>_is_observed`. Devolvido inalterado se `frame` estiver vazio.
+
+    Raises:
+        CalendarCoverageError: Se o intervalo da série estiver fora da cobertura do
+            calendário da ANBIMA.
+    """
+    if frame.empty:
+        return frame
+
+    target = business_day_index(frame.index.min().date(), frame.index.max().date())
+    return _reindex_and_ffill(frame, spec, target, calendar="útil")
+
+
+def _reindex_and_ffill(
+    frame: pd.DataFrame,
+    spec: SeriesSpec,
+    target: pd.DatetimeIndex,
+    calendar: str,
+) -> pd.DataFrame:
+    """Reindexa a série no calendário-alvo, aplica `ffill` e marca as observações reais.
+
+    Args:
+        frame: Série tratada, indexada por data.
+        spec: Metadado da série.
+        target: Índice-alvo (dias corridos ou dias úteis).
+        calendar: Nome do calendário, apenas para o log.
+
+    Returns:
+        `DataFrame` reindexado, com `ffill` e a coluna `<serie>_is_observed`.
+    """
     if spec.frequency != "D":
         logger.info(
-            "Série %s tem frequência nativa %s: o ffill diário replicará cada observação "
-            "ao longo do período. Não acumule o resultado — filtre por %s%s.",
+            "Série %s tem frequência nativa %s: o ffill replicará cada observação ao longo "
+            "do período. Não acumule o resultado — filtre por %s%s.",
             spec.name,
             spec.frequency,
             spec.name,
@@ -146,47 +216,63 @@ def resample_daily(frame: pd.DataFrame, spec: SeriesSpec) -> pd.DataFrame:
 
     # Datas realmente publicadas pela fonte, capturadas ANTES do ffill: é o que distingue
     # observação de preenchimento.
-    observed_dates = frame.index[frame[spec.name].notna()]
+    observed_dates = pd.DatetimeIndex(frame.index[frame[spec.name].notna()])
 
-    daily = frame.resample("D").last()
-    gaps = int(daily[spec.name].isna().sum())
+    # `reindex` (e não `resample`) porque o índice-alvo não tem frequência regular: dia útil
+    # pula fim de semana e feriado. Observações que caem fora do alvo (um print em feriado,
+    # que o SGS às vezes traz) são descartadas — não existe pregão naquele dia.
+    resampled = frame.reindex(frame.index.union(target)).ffill().reindex(target)
+    gaps = int(len(target) - len(target.intersection(observed_dates)))
 
-    daily = daily.ffill()
-    daily[f"{spec.name}{OBSERVED_SUFFIX}"] = daily.index.isin(observed_dates)
+    resampled[f"{spec.name}{OBSERVED_SUFFIX}"] = resampled.index.isin(observed_dates)
 
     logger.info(
-        "Série %s: %d observações -> %d dias corridos; %d gaps preenchidos com ffill "
+        "Série %s: %d observações -> %d dias (calendário %s); %d gaps preenchidos com ffill "
         "(último valor observado; nunca média). Coluna %s%s marca o que é observação real.",
         spec.name,
         before,
-        len(daily),
+        len(resampled),
+        calendar,
         gaps,
         spec.name,
         OBSERVED_SUFFIX,
     )
-    return daily
+    return resampled
 
 
 def process_series(
     records: list[dict[str, object]],
     spec: SeriesSpec,
-    daily: bool = True,
+    calendar: CalendarMode = "util",
 ) -> pd.DataFrame:
     """Roda o pipeline completo de processamento de uma série.
+
+    O padrão é `"util"`: dia útil é o calendário em que uma série financeira brasileira
+    realmente existe, e é o denominador de qualquer taxa em base 252.
 
     Args:
         records: Registros brutos do SGS.
         spec: Metadado da série.
-        daily: Se `True`, reamostra para dia corrido e aplica `ffill`. Se `False`, mantém
-            a frequência nativa da fonte (útil para IPCA/IGP-M em análise mensal).
+        calendar: `"util"` reindexa nos dias úteis da ANBIMA; `"corrido"` em dia de
+            calendário (inclui fim de semana e feriado); `"nativo"` não reamostra.
 
     Returns:
         `DataFrame` tratado, indexado por data.
+
+    Raises:
+        ValueError: Se `calendar` não for um dos modos suportados.
     """
     frame = to_dataframe(records, spec)
-    if daily:
-        frame = resample_daily(frame, spec)
-    return frame
+
+    match calendar:
+        case "util":
+            return resample_business_daily(frame, spec)
+        case "corrido":
+            return resample_daily(frame, spec)
+        case "nativo":
+            return frame
+        case _:
+            raise ValueError(f"Calendário inválido: {calendar!r}. Use util, corrido ou nativo.")
 
 
 def merge_series(frames: list[pd.DataFrame]) -> pd.DataFrame:

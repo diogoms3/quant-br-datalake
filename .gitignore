@@ -8,9 +8,12 @@ data/**
 !data/processed/.gitkeep
 
 # --- Entregáveis locais ---
+# O calendário ANBIMA é exceção: é dado de referência, não entregável. Sem ele versionado,
+# todo cálculo em dias úteis (base 252) quebra num clone limpo.
 *.xlsx
 *.xls
 *.parquet
+!config/calendars/*.xlsx
 
 # --- Segredos ---
 .env

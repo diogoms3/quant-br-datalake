@@ -6,7 +6,13 @@ import pandas as pd
 import pytest
 
 from config.settings import SeriesSpec
-from src.processors.timeseries import merge_series, process_series, resample_daily, to_dataframe
+from src.processors.timeseries import (
+    merge_series,
+    process_series,
+    resample_business_daily,
+    resample_daily,
+    to_dataframe,
+)
 
 SELIC = SeriesSpec(11, "selic_diaria", "% a.d.", "D", "Taxa Selic efetiva diária")
 IPCA = SeriesSpec(433, "ipca_mensal", "% a.m.", "M", "IPCA — variação mensal")
@@ -99,11 +105,73 @@ def test_is_observed_permite_recuperar_a_serie_mensal_original():
     assert daily["ipca_mensal"].sum() == pytest.approx(6.27)
 
 
+def test_calendario_util_nao_cria_linha_de_fim_de_semana():
+    records = [
+        {"data": "04/07/2025", "valor": "0.055131"},  # sexta
+        {"data": "07/07/2025", "valor": "0.060000"},  # segunda
+    ]
+
+    util = resample_business_daily(to_dataframe(records, SELIC), SELIC)
+
+    # Sábado e domingo simplesmente não existem: não houve pregão neles.
+    assert [str(d.date()) for d in util.index] == ["2025-07-04", "2025-07-07"]
+    assert util["selic_diaria_is_observed"].all()
+
+
+def test_calendario_util_remove_feriado_movel():
+    # 17/04/2025 (qui) a 22/04/2025 (ter): no meio há Sexta-feira Santa (18/04), fim de
+    # semana e Tiradentes (21/04). Sobram apenas quinta e terça.
+    records = [
+        {"data": "17/04/2025", "valor": "1.0"},
+        {"data": "22/04/2025", "valor": "2.0"},
+    ]
+
+    util = resample_business_daily(to_dataframe(records, SELIC), SELIC)
+
+    assert [str(d.date()) for d in util.index] == ["2025-04-17", "2025-04-22"]
+
+    # No calendário corrido, os mesmos dados produzem 6 linhas — 4 delas replicadas.
+    corrido = resample_daily(to_dataframe(records, SELIC), SELIC)
+    assert len(corrido) == 6
+    assert int(corrido["selic_diaria_is_observed"].sum()) == 2
+
+
+def test_calendario_util_ffill_em_dia_util_sem_publicacao():
+    # A fonte pulou quarta 09/07/2025 (dia útil): o ffill carrega o valor de terça.
+    records = [
+        {"data": "08/07/2025", "valor": "0.055131"},
+        {"data": "10/07/2025", "valor": "0.060000"},
+    ]
+
+    util = resample_business_daily(to_dataframe(records, SELIC), SELIC)
+    flag = "selic_diaria_is_observed"
+
+    assert len(util) == 3  # 08, 09, 10
+    assert util.loc["2025-07-09", "selic_diaria"] == pytest.approx(0.055131)
+    assert not util.loc["2025-07-09", flag]  # preenchido, não observado
+
+
+def test_process_series_usa_dia_util_por_padrao():
+    records = [
+        {"data": "04/07/2025", "valor": "1.0"},
+        {"data": "07/07/2025", "valor": "2.0"},
+    ]
+
+    frame = process_series(records, SELIC)
+
+    assert len(frame) == 2  # sem fim de semana
+
+
+def test_calendario_invalido():
+    with pytest.raises(ValueError, match="Calendário inválido"):
+        process_series([{"data": "04/07/2025", "valor": "1.0"}], SELIC, calendar="semanal")
+
+
 def test_freq_nativa_nao_cria_coluna_is_observed():
     # Sem reamostragem não há preenchimento: toda linha é observação, a flag seria ruído.
     records = [{"data": "01/01/2025", "valor": "0.16"}]
 
-    frame = process_series(records, IPCA, daily=False)
+    frame = process_series(records, IPCA, calendar="nativo")
 
     assert list(frame.columns) == ["ipca_mensal"]
 
@@ -134,7 +202,7 @@ def test_freq_nativa_nao_reamostra():
         {"data": "01/02/2025", "valor": "1.31"},
     ]
 
-    frame = process_series(records, IPCA, daily=False)
+    frame = process_series(records, IPCA, calendar="nativo")
 
     assert len(frame) == 2  # segue mensal
 

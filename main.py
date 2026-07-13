@@ -98,10 +98,13 @@ def _build_parser() -> argparse.ArgumentParser:
         f"Padrão: {DEFAULT_FORMATS}",
     )
     parser.add_argument(
-        "--freq-nativa",
-        action="store_true",
-        help="Mantém a frequência original da fonte (sem reamostragem diária e sem ffill). "
-        "Útil para analisar IPCA/IGP-M como série mensal.",
+        "--calendario",
+        default="util",
+        choices=["util", "corrido", "nativo"],
+        help="Calendário de saída. 'util' (padrão): dias úteis da ANBIMA — o calendário em "
+        "que a série realmente existe, e o denominador da base 252. 'corrido': dia de "
+        "calendário, inclui fim de semana e feriado. 'nativo': sem reamostragem, mantém a "
+        "frequência da fonte (útil para IPCA/IGP-M como série mensal).",
     )
     parser.add_argument(
         "--output-dir",
@@ -216,11 +219,12 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     logger.info(
-        "Pipeline iniciado | %d série(s): %s | período %s a %s | formatos: %s",
+        "Pipeline iniciado | %d série(s): %s | período %s a %s | calendário: %s | formatos: %s",
         len(specs),
         ", ".join(f"{s.name}({s.code})" for s in specs),
         start,
         end,
+        args.calendario,
         ", ".join(formats),
     )
 
@@ -245,7 +249,7 @@ def run(args: argparse.Namespace) -> int:
         records = payloads.get(spec.name)
         if not records:
             continue
-        frames.append(process_series(records, spec, daily=not args.freq_nativa))
+        frames.append(process_series(records, spec, calendar=args.calendario))
         exported_specs.append(spec)
 
     panel = merge_series(frames)

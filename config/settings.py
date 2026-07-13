@@ -22,6 +22,15 @@ RAW_DIR: Final[Path] = DATA_DIR / "raw"
 PROCESSED_DIR: Final[Path] = DATA_DIR / "processed"
 LOG_DIR: Final[Path] = PROJECT_ROOT / "logs"
 
+#: Calendário de feriados bancários da ANBIMA. Vive em `config/` (e não em `data/`, que é
+#: ignorado pelo git) porque é dado de referência versionado: sem ele, todo cálculo em
+#: dias úteis — base 252, a convenção de CDI e Selic — quebra num clone limpo.
+CALENDAR_DIR: Final[Path] = PROJECT_ROOT / "config" / "calendars"
+ANBIMA_HOLIDAYS_FILE: Final[Path] = CALENDAR_DIR / "feriados_anbima.xlsx"
+
+#: Base de dias úteis por ano: a convenção brasileira para anualizar taxas diárias.
+BUSINESS_DAYS_PER_YEAR: Final[int] = 252
+
 # ---------------------------------------------------------------------------
 # Rede (CLAUDE.md §4: timeout e retry não são opcionais)
 # ---------------------------------------------------------------------------
