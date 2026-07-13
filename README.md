@@ -1,6 +1,6 @@
 # quant-br-datalake
 
-[![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
+[![CI](https://github.com/diogoms3/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/diogoms3/quant-br-datalake/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
 [![Testes](https://img.shields.io/badge/testes-186%20passing-brightgreen)](./tests)
 [![Cobertura](https://img.shields.io/badge/cobertura-89%25-brightgreen)](./tests)
@@ -92,13 +92,13 @@ processamento é reproduzível offline, sem bater na API de novo.
 ## Instalação
 
 ```bash
-pip install git+https://github.com/<seu-usuario>/quant-br-datalake.git
+pip install git+https://github.com/diogoms3/quant-br-datalake.git
 ```
 
 Ou, para desenvolver:
 
 ```bash
-git clone https://github.com/<seu-usuario>/quant-br-datalake.git
+git clone https://github.com/diogoms3/quant-br-datalake.git
 cd quant-br-datalake
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
