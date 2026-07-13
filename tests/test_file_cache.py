@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from src.storage.file_cache import FileCache, is_closed_month
+from quant_br.storage.file_cache import FileCache, is_closed_month
 
 
 def test_put_e_get(tmp_path: Path):

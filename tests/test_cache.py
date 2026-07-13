@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.storage.cache import RawCache
+from quant_br.storage.cache import RawCache
 
 CODE = 11
 

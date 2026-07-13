@@ -5,8 +5,8 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from config.settings import SeriesSpec
-from src.processors.timeseries import (
+from quant_br.config.settings import SeriesSpec
+from quant_br.processors.timeseries import (
     merge_series,
     process_series,
     resample_business_daily,

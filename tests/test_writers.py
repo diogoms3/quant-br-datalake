@@ -13,8 +13,8 @@ import openpyxl
 import pandas as pd
 import pytest
 
-from config.settings import SeriesSpec
-from src.exporters.writers import (
+from quant_br.config.settings import SeriesSpec
+from quant_br.exporters.writers import (
     SUPPORTED_FORMATS,
     export,
     write_csv,
@@ -22,7 +22,7 @@ from src.exporters.writers import (
     write_parquet,
     write_xlsx,
 )
-from src.processors.timeseries import process_series
+from quant_br.processors.timeseries import process_series
 
 CDI = SeriesSpec(12, "cdi_diario", "% a.d.", "D", "Taxa CDI efetiva diária")
 
@@ -126,7 +126,7 @@ def test_falha_em_um_formato_nao_impede_os_outros(
         raise OSError("disco cheio")
 
     monkeypatch.setitem(
-        __import__("src.exporters.writers", fromlist=["_WRITERS"])._WRITERS, "xlsx", explode
+        __import__("quant_br.exporters.writers", fromlist=["_WRITERS"])._WRITERS, "xlsx", explode
     )
 
     escritos = export(panel, tmp_path, "painel", ["csv", "xlsx", "parquet"])

@@ -6,13 +6,13 @@ from datetime import date
 
 import pytest
 
-from src.utils.br_parsing import (
+from quant_br.utils.br_parsing import (
     format_br_date,
     parse_br_date,
     parse_br_decimal,
     parse_numeric,
 )
-from src.utils.retry import RetryExhaustedError, retry_with_backoff
+from quant_br.utils.retry import RetryExhaustedError, retry_with_backoff
 
 
 class TransientError(Exception):

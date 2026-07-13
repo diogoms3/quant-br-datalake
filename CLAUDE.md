@@ -42,7 +42,8 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
   e move-se por ano (Carnaval, Sexta-feira Santa e Corpus Christi seguem a Páscoa).
   **Nunca use `BDay`, `bdate_range` ou `freq="B"`** — eles só conhecem fim de semana e
   tratariam a Sexta-feira Santa como dia útil. Todo cálculo de dia útil passa por
-  `src/utils/calendar_br.py`, que lê a lista oficial versionada em `config/calendars/`.
+  `quant_br/utils/calendar_br.py`, que lê a lista oficial versionada em
+  `quant_br/config/calendars/` (dentro do pacote: precisa viajar no wheel).
   Fora da cobertura da planilha (2001–2099), a API **levanta erro** em vez de assumir
   "não é feriado": contagem errada de dias úteis é um bug sem sintoma visível.
 - **Base 252**: CDI e Selic são anualizados sobre **dias úteis**, não dias corridos. O
@@ -50,7 +51,7 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
 - **Taxa diária compõe, não soma.** O acumulado é `∏(1 + taxa/100)` sobre dias úteis, nunca
   a soma das taxas. E jamais capitalize sobre calendário corrido: o fim de semana carrega
   valor replicado por `ffill`, e compor esses fatores inventa retorno que nunca existiu.
-  `src/processors/rates.py` valida o índice e se recusa a rodar sobre dia não-útil.
+  `quant_br/processors/rates.py` valida o índice e se recusa a rodar sobre dia não-útil.
 - Só faz sentido capitalizar o que é **taxa** (`% a.d.`). Câmbio é preço; IPCA é variação
   mensal. Compor qualquer um dos dois produz número sem significado.
 - **APIs instáveis**: BACEN/CVM caem, retornam 200 com corpo vazio, ou devolvem HTML de
@@ -63,7 +64,7 @@ O mercado BR entrega dado sujo por padrão. Assuma sempre o pior:
 **TODA chamada de rede** obrigatoriamente tem:
 
 - `timeout` explícito (nunca `requests.get(url)` sem timeout — trava o pipeline p/ sempre).
-- **retry com backoff exponencial** via o decorator de `src/utils/retry.py`.
+- **retry com backoff exponencial** via o decorator de `quant_br/utils/retry.py`.
 - Jitter no backoff, para não sincronizar retentativas de múltiplas séries.
 - Retry **apenas** em falhas transitórias (timeout, conexão, 5xx, 429).
   **Nunca** retentar 4xx determinístico (404 = série inexistente; retentar é desperdício).
@@ -89,13 +90,14 @@ logue o erro e siga; ao final, reporte o que falhou.
 
 ## 6. Logging
 
-- Módulo `logging` da stdlib, via `src/utils/logger.py`. **`print()` é proibido** em
+- Módulo `logging` da stdlib, via `quant_br/utils/logger.py`. **`print()` é proibido** em
   código de produção (aceitável apenas em `notebooks/`).
 - Logs estruturados e acionáveis: incluam **qual série, qual intervalo, qual tentativa**.
   `logger.error("falhou")` é inútil.
 - Níveis: `DEBUG` (payload/URL), `INFO` (progresso do pipeline), `WARNING` (degradação
   recuperada: retry, série vazia), `ERROR` (falha que perde dado).
-- Bibliotecas nunca configuram o root logger; só `main.py` chama `setup_logging()`.
+- Bibliotecas nunca configuram o root logger; só a CLI chama `setup_logging()`. A API
+  pública (`api.py`) é biblioteca: **não** configura logging, só emite.
 
 ## 7. Exportação
 
@@ -115,14 +117,25 @@ O `.xlsx` é entregável de cliente — feio não serve.
 Nada de script gigante. Camadas com fronteira clara e dependência unidirecional:
 
 ```
-config/     -> constantes, códigos de séries, paths, calendário. Sem lógica.
-src/fetchers/    -> só fala com a rede. Devolve dado BRUTO. Não limpa, não tipa.
-src/storage/     -> só disco. Cache do bruto. Não fala com a rede, não transforma.
-src/processors/  -> só transforma. Recebe bruto, devolve DataFrame tratado. Sem I/O de rede.
-src/exporters/   -> só escreve. Recebe DataFrame tratado. Não transforma.
-src/utils/       -> logger, retry, helpers de data BR. Sem dependência das camadas acima.
-main.py          -> orquestra via CLI (argparse). Única camada que conhece todas as outras.
+quant_br/api.py       -> CONTRATO PÚBLICO. Fachada para quem usa como biblioteca.
+quant_br/cli.py       -> CLI (argparse). Orquestra, como a api.py.
+quant_br/config/      -> constantes, catálogo de séries, paths, calendário. Sem lógica.
+quant_br/fetchers/    -> só fala com a rede. Devolve dado BRUTO. Não limpa, não tipa.
+quant_br/storage/     -> só disco. Cache do bruto. Não fala com a rede, não transforma.
+quant_br/processors/  -> só transforma. Recebe bruto, devolve DataFrame. Sem I/O de rede.
+quant_br/exporters/   -> só escreve. Recebe DataFrame tratado. Não transforma.
+quant_br/utils/       -> logger, retry, parsing BR, calendário. Sem dependência das acima.
 ```
+
+`api.py` e `cli.py` são as únicas camadas que conhecem todas as outras.
+
+**`api.py` é contrato público**: outros projetos dependem dele. Mudança que quebra a
+assinatura de `serie()`, `fundo()`, `retorno_acumulado()` ou `retorno_anualizado()` é
+breaking change — versione. O que está abaixo pode mudar de forma livremente.
+
+**Nunca derive path de escrita da localização do pacote.** Instalado via `pip`, isso
+apontaria para dentro do `site-packages`. Todo caminho de dado sai de `DATA_DIR`, que é
+`./data` do processo que chama, sobrescrito por `QBR_DATA_DIR`.
 
 O cache **não** vive dentro do fetcher: quem decide o que já se tem é o orquestrador, e o
 fetcher continua sendo uma função pura de rede. Isso mantém o fetcher testável sem disco e

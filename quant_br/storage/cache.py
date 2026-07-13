@@ -33,8 +33,8 @@ from typing import Any
 
 import pandas as pd
 
-from src.utils.br_parsing import BR_DATE_FORMAT
-from src.utils.logger import get_logger
+from quant_br.utils.br_parsing import BR_DATE_FORMAT
+from quant_br.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml/badge.svg)](https://github.com/<seu-usuario>/quant-br-datalake/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue?logo=python&logoColor=white)](https://www.python.org/)
-[![Testes](https://img.shields.io/badge/testes-137%20passing-brightgreen)](./tests)
-[![Cobertura](https://img.shields.io/badge/cobertura-92%25-brightgreen)](./tests)
+[![Testes](https://img.shields.io/badge/testes-160%20passing-brightgreen)](./tests)
+[![Cobertura](https://img.shields.io/badge/cobertura-90%25-brightgreen)](./tests)
 [![Lint](https://img.shields.io/badge/lint-ruff%20%2B%20black-000000?logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/)
 [![Type checked](https://img.shields.io/badge/mypy-strict-blue)](https://mypy-lang.org/)
 [![Fontes](https://img.shields.io/badge/fontes-BACEN%20%C2%B7%20CVM-005c9e)](https://dados.cvm.gov.br/)
@@ -39,7 +39,7 @@ o backtest só vai contar a verdade meses depois.
 
 ## O valor
 
-- **Zero trabalho manual.** `python main.py bacen --series selic,cdi,usd ...` e acabou.
+- **Zero trabalho manual.** `quant-br bacen --series selic,cdi,usd ...` e acabou.
 - **Responde a pergunta do cliente.** Não entrega só a série: capitaliza Selic e CDI em
   base 252 e diz quanto rendeu no período — recusando-se a compor sobre fim de semana.
 - **Não morre.** Timeout explícito, retry com backoff exponencial e jitter, e isolamento
@@ -60,8 +60,9 @@ arquivo; um `processor` nunca toca a rede. Trocar o BACEN pela CVM significa esc
 fetcher novo — nada mais muda.
 
 ```
+        from quant_br import serie, fundo      <- contrato público, estável
                   ┌──────────────┐
-  CLI (argparse)  │   main.py    │  orquestra, isola falhas, define o exit code
+   api.py  ·  cli │  orquestram  │  isolam falhas, definem o exit code
                   └──────┬───────┘
        ┌─────────────────┼─────────────────┐
        ▼                 ▼                 ▼
@@ -91,20 +92,50 @@ processamento é reproduzível offline, sem bater na API de novo.
 ## Instalação
 
 ```bash
-git clone https://github.com/<seu-usuario>/quant-br-datalake.git
-cd quant-br-datalake
-
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-
-pip install -r requirements.txt
+pip install git+https://github.com/<seu-usuario>/quant-br-datalake.git
 ```
 
-## Uso
+Ou, para desenvolver:
+
+```bash
+git clone https://github.com/<seu-usuario>/quant-br-datalake.git
+cd quant-br-datalake
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+## Uso como biblioteca
+
+É para isso que ele existe: ser a camada de dados dos **seus outros projetos**. Uma linha, e
+o dado chega tratado em memória — sem CSV intermediário, sem subprocess.
+
+```python
+from quant_br import serie, fundo, retorno_acumulado, retorno_anualizado
+
+cdi = serie("cdi", "01/01/2025", "30/06/2025", acumular=True)
+retorno_acumulado(cdi)      # 6.4194  (%)
+retorno_anualizado(cdi)     # 13.71   (% a.a., base 252)
+cdi["cdi_diario_indice_100"].iloc[-1]    # 106.42 — R$100 viraram isso
+
+fii = fundo("00.017.024/0001-53", "01/05/2025", "30/06/2025")
+retorno_acumulado(fii)      # 1.8462  (%) — pela razão entre cotas
+```
+
+O que vem de graça em toda chamada: reamostragem nos **dias úteis da ANBIMA**, `ffill` nos
+gaps com a coluna `_is_observed` marcando o que é observação real, **cache incremental**
+(a segunda chamada não vai à rede), retry com backoff, e parsing correto do dado BR.
+
+O cache é escrito em `./data` do projeto que chama — nunca dentro do pacote instalado.
+`QBR_DATA_DIR` aponta para outro lugar, se você quiser um lago compartilhado entre projetos.
+
+`quant_br.api` é o **contrato público**: o que está abaixo dele (`fetchers`, `processors`,
+`storage`) pode mudar de forma; a fachada, não.
+
+## Uso como CLI
 
 ```bash
 # Selic, CDI e dólar no 1º semestre de 2025, em quatro formatos
-python main.py bacen --series selic,cdi,usd \
+quant-br bacen --series selic,cdi,usd \
                --inicio 01/01/2025 --fim 30/06/2025 \
                --formato csv,json,parquet,xlsx
 ```
@@ -151,7 +182,7 @@ pipeline capitaliza a taxa diária sobre os dias úteis do período — em base 
 brasileira — e devolve o fator acumulado e o índice base 100:
 
 ```bash
-python main.py bacen --series cdi --inicio 01/01/2025 --fim 30/06/2025 --formato xlsx --acumular
+quant-br bacen --series cdi --inicio 01/01/2025 --fim 30/06/2025 --formato xlsx --acumular
 ```
 
 ```
@@ -224,12 +255,12 @@ completo.
 | `--refresh-tail` | Dias no fim do intervalo sempre reconsultados na fonte (padrão: 7) |
 | `--log-level` | `DEBUG` mostra cada URL chamada |
 
-`python main.py bacen --help` lista o catálogo completo de séries.
+`quant-br bacen --help` lista o catálogo completo de séries.
 
 ## Fundos da CVM
 
 ```bash
-python main.py cvm --cnpj 00.017.024/0001-53 \
+quant-br cvm --cnpj 00.017.024/0001-53 \
                    --inicio 01/05/2025 --fim 30/06/2025 --formato xlsx
 ```
 
@@ -330,10 +361,10 @@ a planilha de feriados embutida no wheel.
 ```bash
 pip install -e ".[dev]"
 
-pytest -q          # 137 testes; nenhum bate na rede real
+pytest -q          # 160 testes; nenhum bate na rede real
 ruff check .       # lint estrito: type hints e docstrings obrigatórios, print() proibido
 black .
-mypy src config
+mypy quant_br
 ```
 
 As regras permanentes do projeto estão em [`CLAUDE.md`](./CLAUDE.md).

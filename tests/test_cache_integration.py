@@ -7,9 +7,9 @@ from pathlib import Path
 
 import responses
 
-from config.settings import SeriesSpec
-from main import _collect_with_cache
-from src.storage.cache import RawCache
+from quant_br.cli import _collect_with_cache
+from quant_br.config.settings import SeriesSpec
+from quant_br.storage.cache import RawCache
 
 SELIC = SeriesSpec(11, "selic_diaria", "% a.d.", "D", "Taxa Selic efetiva diária")
 URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.11/dados"

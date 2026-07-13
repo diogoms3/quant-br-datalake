@@ -43,15 +43,15 @@ from typing import Any
 
 import requests
 
-from config.settings import (
+from quant_br.config.settings import (
     CVM_INF_DIARIO_URL,
     HTTP_BASE_DELAY,
     HTTP_MAX_ATTEMPTS,
     HTTP_TIMEOUT,
     USER_AGENT,
 )
-from src.utils.logger import get_logger
-from src.utils.retry import retry_with_backoff
+from quant_br.utils.logger import get_logger
+from quant_br.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
 

@@ -2,8 +2,7 @@
 
 Camada sem lógica de negócio (CLAUDE.md §8): só constantes e um catálogo tipado.
 
-Nota: o catálogo do SGS abaixo é o ponto de partida da Tarefa 2; cada código é validado
-contra a API real antes de ser considerado estável.
+Os códigos do catálogo do SGS foram todos validados contra a API real.
 """
 
 from __future__ import annotations
@@ -16,20 +15,27 @@ from typing import Final
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
-DATA_DIR: Final[Path] = PROJECT_ROOT / "data"
+
+#: Onde o pacote escreve dado (cache, bruto, saídas).
+#:
+#: **Nunca** derivado da localização do pacote: instalado como biblioteca, isso escreveria
+#: dentro do `site-packages` — um diretório que pode ser somente-leitura, é apagado a cada
+#: reinstalação e é compartilhado entre projetos. O padrão é `./data` no diretório de
+#: trabalho de quem chama, e `QBR_DATA_DIR` sobrescreve. Assim cada projeto que usa a
+#: biblioteca tem o seu próprio lago, e um cron pode apontar todos para um volume comum.
+DATA_DIR: Final[Path] = Path(os.getenv("QBR_DATA_DIR", "data")).resolve()
 RAW_DIR: Final[Path] = DATA_DIR / "raw"
 PROCESSED_DIR: Final[Path] = DATA_DIR / "processed"
-LOG_DIR: Final[Path] = PROJECT_ROOT / "logs"
+LOG_DIR: Final[Path] = DATA_DIR / "logs"
 
 #: Cache incremental do payload bruto. Sem ele, um cron diário que acompanha séries desde
 #: 2010 rebaixa 15 anos de histórico toda madrugada para achar uma linha nova.
 CACHE_DIR: Final[Path] = DATA_DIR / "cache"
 
-#: Calendário de feriados bancários da ANBIMA. Vive em `config/` (e não em `data/`, que é
-#: ignorado pelo git) porque é dado de referência versionado: sem ele, todo cálculo em
-#: dias úteis — base 252, a convenção de CDI e Selic — quebra num clone limpo.
-CALENDAR_DIR: Final[Path] = PROJECT_ROOT / "config" / "calendars"
+#: Calendário de feriados bancários da ANBIMA. Vive **dentro do pacote** (e não em `data/`,
+#: que é ignorado pelo git e não viaja no wheel) porque é dado de referência: sem ele, todo
+#: cálculo em dias úteis — base 252, a convenção de CDI e Selic — quebra.
+CALENDAR_DIR: Final[Path] = Path(__file__).resolve().parent / "calendars"
 ANBIMA_HOLIDAYS_FILE: Final[Path] = CALENDAR_DIR / "feriados_anbima.xlsx"
 
 #: Base de dias úteis por ano: a convenção brasileira para anualizar taxas diárias.

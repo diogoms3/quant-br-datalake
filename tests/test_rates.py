@@ -5,8 +5,8 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from config.settings import SeriesSpec
-from src.processors.rates import (
+from quant_br.config.settings import SeriesSpec
+from quant_br.processors.rates import (
     FACTOR_SUFFIX,
     INDEX_SUFFIX,
     NonBusinessDayError,
@@ -14,7 +14,7 @@ from src.processors.rates import (
     accumulated_return,
     annualized_252,
 )
-from src.processors.timeseries import process_series, to_dataframe
+from quant_br.processors.timeseries import process_series, to_dataframe
 
 CDI = SeriesSpec(12, "cdi_diario", "% a.d.", "D", "Taxa CDI efetiva diária")
 

@@ -33,7 +33,7 @@ from typing import Any
 
 import requests
 
-from config.settings import (
+from quant_br.config.settings import (
     BACEN_SGS_BASE_URL,
     HTTP_BASE_DELAY,
     HTTP_MAX_ATTEMPTS,
@@ -42,9 +42,9 @@ from config.settings import (
     USER_AGENT,
     SeriesSpec,
 )
-from src.utils.br_parsing import format_br_date
-from src.utils.logger import get_logger
-from src.utils.retry import retry_with_backoff
+from quant_br.utils.br_parsing import format_br_date
+from quant_br.utils.logger import get_logger
+from quant_br.utils.retry import retry_with_backoff
 
 logger = get_logger(__name__)
 

@@ -30,10 +30,10 @@ from __future__ import annotations
 
 import pandas as pd
 
-from config.settings import BUSINESS_DAYS_PER_YEAR, SeriesSpec
-from src.processors.timeseries import OBSERVED_SUFFIX
-from src.utils.calendar_br import is_business_day
-from src.utils.logger import get_logger
+from quant_br.config.settings import BUSINESS_DAYS_PER_YEAR, SeriesSpec
+from quant_br.processors.timeseries import OBSERVED_SUFFIX
+from quant_br.utils.calendar_br import is_business_day
+from quant_br.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

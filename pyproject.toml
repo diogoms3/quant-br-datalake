@@ -1,6 +1,6 @@
 [project]
 name = "quant-br-datalake"
-version = "0.1.0"
+version = "0.2.0"
 description = "Data lake e motor de ETL resiliente para séries financeiras brasileiras (BACEN, CVM, ANBIMA, B3)."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,22 +29,21 @@ dev = [
 ]
 
 [project.scripts]
-quant-br = "main:main"
+quant-br = "quant_br.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-# `find` (e não uma lista literal): declarar apenas ["src", "config"] deixaria de fora os
-# subpacotes — src.fetchers, src.processors, src.exporters, src.utils — e o pacote instalado
-# quebraria no primeiro import.
+# `find` com glob (e não uma lista literal de pacotes): uma lista sem os subpacotes já
+# quebrou o wheel uma vez — o import falhava no primeiro `quant_br.fetchers`.
 [tool.setuptools.packages.find]
-include = ["src*", "config*"]
+include = ["quant_br*"]
 
 # A planilha de feriados precisa viajar dentro do wheel: sem ela, todo cálculo de dia útil
 # falha num ambiente instalado, onde não existe a árvore do repositório.
 [tool.setuptools.package-data]
-config = ["calendars/*.xlsx"]
+"quant_br.config" = ["calendars/*.xlsx"]
 
 # ---------------------------------------------------------------------------
 # Formatação e lint

@@ -1,6 +1,6 @@
 """Testes do calendário de dias úteis brasileiro (ANBIMA).
 
-Estes testes leem a planilha real versionada em `config/calendars/` — é um arquivo local,
+Estes testes leem a planilha real versionada em `quant_br/config/calendars/` — é um arquivo local,
 não uma chamada de rede, e é justamente o conteúdo dela que precisa ser validado.
 """
 
@@ -10,7 +10,7 @@ from datetime import date
 
 import pytest
 
-from src.utils.calendar_br import (
+from quant_br.utils.calendar_br import (
     CalendarCoverageError,
     business_days,
     count_business_days,

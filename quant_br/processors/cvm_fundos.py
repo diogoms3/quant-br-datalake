@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from src.utils.br_parsing import format_cnpj, normalize_cnpj, parse_numeric
-from src.utils.logger import get_logger
+from quant_br.utils.br_parsing import format_cnpj, normalize_cnpj, parse_numeric
+from quant_br.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

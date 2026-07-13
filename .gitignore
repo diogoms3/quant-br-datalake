@@ -13,7 +13,7 @@ data/**
 *.xlsx
 *.xls
 *.parquet
-!config/calendars/*.xlsx
+!quant_br/config/calendars/*.xlsx
 
 # --- Segredos ---
 .env

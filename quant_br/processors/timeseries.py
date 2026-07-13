@@ -22,10 +22,10 @@ from typing import Literal
 
 import pandas as pd
 
-from config.settings import SeriesSpec
-from src.utils.br_parsing import BR_DATE_FORMAT, parse_numeric
-from src.utils.calendar_br import business_day_index
-from src.utils.logger import get_logger
+from quant_br.config.settings import SeriesSpec
+from quant_br.utils.br_parsing import BR_DATE_FORMAT, parse_numeric
+from quant_br.utils.calendar_br import business_day_index
+from quant_br.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

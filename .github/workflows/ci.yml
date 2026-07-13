@@ -44,12 +44,12 @@ jobs:
         run: ruff check --output-format=github .
 
       - name: Tipos (mypy --strict)
-        run: mypy src config main.py
+        run: mypy quant_br main.py
 
       # Nenhum teste bate na rede real (CLAUDE.md §9): a suíte roda offline, e é
       # justamente por isso que ela pode rodar aqui de forma determinística.
       - name: Testes (pytest)
-        run: pytest -q --cov=src --cov=config --cov-report=term-missing
+        run: pytest -q --cov=quant_br --cov-report=term-missing
 
   package:
     name: Pacote instalável
@@ -70,9 +70,10 @@ jobs:
           cd /tmp
           python -c "
           from datetime import date
-          import src.fetchers.bacen_sgs, src.processors.rates, src.exporters.writers
-          from src.utils.calendar_br import is_business_day, load_holidays
+          from quant_br import serie, fundo, catalogo
+          from quant_br.utils.calendar_br import is_business_day, load_holidays
           assert len(load_holidays()) > 1000, 'planilha da ANBIMA não veio no pacote'
           assert not is_business_day(date(2025, 4, 18)), 'calendário quebrado no pacote'
+          assert len(catalogo()) >= 10, 'catálogo vazio'
           print('pacote instalável: OK')
           "

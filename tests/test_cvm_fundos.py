@@ -14,14 +14,14 @@ import pandas as pd
 import pytest
 import responses
 
-from src.fetchers.cvm_fundos import (
+from quant_br.fetchers.cvm_fundos import (
     CVMMonthNotAvailableError,
     download_month,
     extract_records,
     months_between,
 )
-from src.fetchers.cvm_fundos import build_session as cvm_session
-from src.processors.cvm_fundos import (
+from quant_br.fetchers.cvm_fundos import build_session as cvm_session
+from quant_br.processors.cvm_fundos import (
     AmbiguousSubclassError,
     ConflictingRecordsError,
     accumulated_return,

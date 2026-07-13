@@ -12,14 +12,14 @@ from itertools import pairwise
 import pytest
 import responses
 
-from config.settings import SeriesSpec
-from src.fetchers.bacen_sgs import (
+from quant_br.config.settings import SeriesSpec
+from quant_br.fetchers.bacen_sgs import (
     SGSSeriesNotFoundError,
     _split_windows,
     fetch_many,
     fetch_series,
 )
-from src.utils.retry import RetryExhaustedError
+from quant_br.utils.retry import RetryExhaustedError
 
 SELIC = SeriesSpec(11, "selic_diaria", "% a.d.", "D", "Taxa Selic efetiva diária")
 CDI = SeriesSpec(12, "cdi_diario", "% a.d.", "D", "Taxa CDI efetiva diária")
